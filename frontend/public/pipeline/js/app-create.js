@@ -15,7 +15,7 @@
     layers: [], place: {}, slotBg: {}, designAdj: defAdj(), finalAdj: defAdj(),
     sel: '', slot: '', link: true, bg: '#ffffff', device: '', viewIds: null, pv: '',
     colors: [], styles: [], groups: [], tags: [], colorHexes: {}, palette: [],
-    descriptionHtml: '', descTouched: false, seoTitle: '', seoDescription: '', seoTouched: false, handle: '', status: 'DRAFT',
+    descriptionHtml: '', descTouched: false, seoTitle: '', seoDescription: '', seoTouched: false, handle: '', handleTouched: false, status: 'DRAFT',
     rev: 1, plan: {}, running: false, result: null, error: '', resume: null, partial: ''
   });
   let C = fresh();
@@ -76,7 +76,7 @@
       colors: C.colors, styles: C.styles, groups: C.groups, tags: C.tags, colorHexes: C.colorHexes,
       descriptionHtml: C.descriptionHtml, descTouched: C.descTouched,
       seoTitle: C.seoTitle, seoDescription: C.seoDescription, seoTouched: C.seoTouched,
-      handle: C.handle, status: C.status, viewIds: C.viewIds ? [...C.viewIds] : null
+      handle: C.handle, handleTouched: C.handleTouched, status: C.status, viewIds: C.viewIds ? [...C.viewIds] : null
     });
   }
   function restore(json) {
@@ -86,7 +86,7 @@
     C.colors = d.colors; C.styles = d.styles; C.groups = d.groups; C.tags = d.tags; C.colorHexes = d.colorHexes;
     C.descriptionHtml = d.descriptionHtml; C.descTouched = d.descTouched;
     C.seoTitle = d.seoTitle; C.seoDescription = d.seoDescription; C.seoTouched = d.seoTouched;
-    C.handle = d.handle; C.status = d.status;
+    C.handle = d.handle; C.handleTouched = d.handleTouched; C.status = d.status;
     C.viewIds = d.viewIds ? new Set(d.viewIds) : null;
     C.layers = d.layers.map((l) => {
       const img = pool.get(l.id);
@@ -681,34 +681,89 @@
     out.push('iPhone 13 Pro, 14 Pro, 15 Pro and 16 Pro');
     return out;
   }
-  function buildDescription(T) {
-    const t = C.title.trim() || 'This design';
-    const style = C.styles.length ? C.styles.join(', ').toLowerCase() : '';
-    const colour = C.colors.length ? C.colors.join(' and ').toLowerCase() : '';
-    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const p1 = esc(t) + ' is a' + (colour ? ' ' + esc(colour) : '') + ' phone case from GRLHOOD'
-      + (style ? ', built around ' + esc(style) + ' artwork' : '') + '. Printed edge to edge, then sealed so the design will not peel, fade or scratch off.';
-    const bullets = [
-      'Raised lip around the camera and the screen',
-      'Shock-absorbing sides with a hard, scratch-resistant back',
-      'Wireless-charging friendly, slim enough for a pocket',
-      'Printed to order in India, shipped free'
-    ];
-    const cases = ['Tough (Double Armoured) — the most protective', 'Snap — the slimmest', 'Gloss — a high-shine glass back', 'Clear — silicone, shows the phone colour'];
-    return '<p>' + p1 + '</p>'
-      + '<h3>Why it holds up</h3><ul>' + bullets.map((b) => '<li>' + b + '</li>').join('') + '</ul>'
-      + '<h3>Case types</h3><ul>' + cases.map((b) => '<li>' + b + '</li>').join('') + '</ul>'
-      + '<h3>Phones it fits</h3><p>' + compatLine(T).map(esc).join(' · ') + '.</p>'
-      + '<p>Part of the GRL&reg; drop' + (C.groups.length ? ' — ' + esc(C.groups.join(', ')) : '') + '. Free shipping across India, easy replacement if anything arrives wrong.</p>';
+  /* ---------------------------------------------------------------- SEO
+     The shape follows the pages that rank for these searches: the design name
+     first, then the aesthetic, then the words people actually type ("phone
+     case", "cover", "iPhone"), then the brand. Nothing is cut mid-word. */
+  const CASE_FACTS = [
+    ['Tough (Double Armoured)', 'Two layers: a hard polycarbonate back over a shock-absorbing TPU frame. The most protective case we make.'],
+    ['Snap', 'A single slim shell that keeps the phone its own thickness. The lightest option.'],
+    ['Gloss', 'A tempered glass back with an HD print under it, so the colour stays glossy and will not rub off.'],
+    ['Clear', 'Soft clear silicone that shows the phone’s own colour through the print.']
+  ];
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const titleCase = (s) => String(s).toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  /* join the parts that fit, longest-first priority, never cutting a word */
+  function fitParts(parts, max, sep) {
+    const out = [];
+    parts.forEach((p) => {
+      if (!p || !p.text) return;
+      const next = out.concat([p.text]).join(sep);
+      if (next.length <= max || p.keep) out.push(p.text);
+    });
+    let s = out.join(sep);
+    if (s.length > max) {
+      const cut = s.slice(0, max + 1).lastIndexOf(' ');
+      s = s.slice(0, cut > 20 ? cut : max).replace(/[\s—\-|,]+$/, '');
+    }
+    return s;
   }
+  function seoStyle() { return C.styles.length ? titleCase(C.styles[0]) : ''; }
   function autoSeoTitle() {
     const t = C.title.trim();
-    return (t + ' Phone Case — GRLHOOD' + (C.styles[0] ? ' ' + C.styles[0] : '')).slice(0, 60);
+    if (!t) return '';
+    const style = seoStyle();
+    return fitParts([
+      { text: titleCase(t) + (style && !new RegExp('\\b' + style + '\\b', 'i').test(t) ? ' ' + style : '') + ' Phone Case', keep: true },
+      { text: 'iPhone & Android' },
+      { text: 'GRLHOOD', keep: true }
+    ], 68, ' | ');
   }
   function autoSeoDesc() {
-    const t = C.title.trim();
-    const style = C.styles.length ? C.styles.join(', ').toLowerCase() + ' ' : '';
-    return (t + ' — a ' + style + 'phone case for iPhone 11 to 18 Pro Max. Tough, Snap, Gloss and Clear. From ₹649, free shipping across India.').slice(0, 155);
+    const t = titleCase(C.title.trim() || 'This design');
+    const style = C.styles.length ? C.styles.join(' and ').toLowerCase() + ' ' : '';
+    const colour = C.colors.length ? C.colors.join(' and ').toLowerCase() + ' ' : '';
+    return fitParts([
+      { text: t + ' ' + colour + style + 'phone case for iPhone and Android', keep: true },
+      { text: 'Tough double-armoured, slim snap, glossy glass or clear silicone, from ₹649' },
+      { text: 'Raised camera lip, wireless-charging friendly, printed in India' },
+      { text: 'Pick your exact model. Buy 3, pay for 2 + a free GRL GripPad' }
+    ], 230, '. ') + '.';
+  }
+  /* the handle carries the words people search, with nothing repeated */
+  function autoHandle() {
+    const words = [];
+    const push = (s) => slugify(s).split('-').forEach((w) => { if (w && words.indexOf(w) < 0) words.push(w); });
+    push(C.title);
+    if (C.styles[0]) push(C.styles[0]);
+    push('phone case cover');
+    return words.join('-').slice(0, 70).replace(/-+$/, '');
+  }
+  function buildDescription(T) {
+    const t = titleCase(C.title.trim() || 'This design');
+    const style = C.styles.length ? C.styles.join(', ').toLowerCase() : '';
+    const colour = C.colors.length ? C.colors.join(' and ').toLowerCase() : '';
+    const group = C.groups.length ? C.groups.join(', ') : '';
+    const lead = esc(t) + ' is a' + (colour ? ' ' + esc(colour) : '') + ' phone case from GRLHOOD'
+      + (style ? ', built around ' + esc(style) + ' artwork' : '')
+      + '. Printed edge to edge and sealed, so the design will not peel, fade or scratch off. '
+      + 'Choose your case type and your exact phone model above.';
+    const build = [
+      'Raised lip around the camera and the screen, so neither touches the table',
+      'Shock-absorbing sides with a hard, scratch-resistant back',
+      'Wireless-charging and MagSafe-accessory friendly, slim enough for a pocket',
+      'Printed to order in India and shipped free'
+    ];
+    return '<p>' + lead + '</p>'
+      + '<h3>Case types</h3><ul>' + CASE_FACTS.map((c) => '<li><strong>' + esc(c[0]) + '</strong> &mdash; ' + esc(c[1]) + '</li>').join('') + '</ul>'
+      + '<h3>How it holds up</h3><ul>' + build.map((b) => '<li>' + esc(b) + '</li>').join('') + '</ul>'
+      + '<h3>Phones it fits</h3><p>' + compatLine(T).map(esc).join(' · ') + '.</p>'
+      + '<h3>Questions</h3>'
+      + '<p><strong>Will the print rub off?</strong> No. It is cured into the case, not a sticker or a skin.</p>'
+      + '<p><strong>Does it work with wireless charging?</strong> Yes, every case type does.</p>'
+      + '<p><strong>My phone is not listed.</strong> Message us on Instagram and we will make it.</p>'
+      + '<p>Part of the GRL&reg; drop' + (group ? ' &mdash; ' + esc(group) : '')
+      + '. Free shipping across India, and an easy replacement if anything arrives wrong.</p>';
   }
   const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
@@ -721,35 +776,43 @@
       paint(cv, c);
     }, 0);
     const t = C.title.trim();
-    if (!C.handle) C.handle = slugify(t) + '-phone-case';
+    if (!C.handle || !C.handleTouched) C.handle = autoHandle();
     if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); }
     if (!C.descTouched) C.descriptionHtml = buildDescription(T);
 
-    const seoTitleIn = h('input', { class: 'in', value: C.seoTitle, oninput: (e) => { C.seoTitle = e.target.value; C.seoTouched = true; count1(); } });
-    const seoDescIn = h('textarea', { class: 'in', rows: '3', oninput: (e) => { C.seoDescription = e.target.value; C.seoTouched = true; count2(); } });
+    const seoTitleIn = h('input', { class: 'in', value: C.seoTitle, oninput: (e) => { C.seoTitle = e.target.value; C.seoTouched = true; count1(); serpTitle.textContent = C.seoTitle; } });
+    const seoDescIn = h('textarea', { class: 'in', rows: '3', oninput: (e) => { C.seoDescription = e.target.value; C.seoTouched = true; count2(); serpDesc.textContent = C.seoDescription; } });
     seoDescIn.value = C.seoDescription;
     const c1 = h('small', { class: 'cnt' }), c2 = h('small', { class: 'cnt' });
-    const count1 = () => { const n = C.seoTitle.length; c1.textContent = n + ' / 60'; c1.className = 'cnt ' + (n > 60 ? 'bad' : n < 35 ? 'warn' : 'ok'); };
-    const count2 = () => { const n = C.seoDescription.length; c2.textContent = n + ' / 155'; c2.className = 'cnt ' + (n > 155 ? 'bad' : n < 70 ? 'warn' : 'ok'); };
+    const count1 = () => { const n = C.seoTitle.length; c1.textContent = n + ' / 68'; c1.className = 'cnt ' + (n > 68 ? 'bad' : n < 35 ? 'warn' : 'ok'); };
+    const count2 = () => { const n = C.seoDescription.length; c2.textContent = n + ' / 230'; c2.className = 'cnt ' + (n > 230 ? 'bad' : n < 110 ? 'warn' : 'ok'); };
     count1(); count2();
     const descIn = h('textarea', { class: 'in mono', rows: '10', oninput: (e) => { C.descriptionHtml = e.target.value; C.descTouched = true; } });
     descIn.value = C.descriptionHtml;
-    const handleIn = h('input', { class: 'in mono', value: C.handle, oninput: (e) => { C.handle = slugify(e.target.value); } });
+    const serpUrl = h('div', { class: 'serp-url' }, 'grlhood.in › products › ' + (C.handle || '…'));
+    const serpTitle = h('div', { class: 'serp-title' }, C.seoTitle || autoSeoTitle());
+    const serpDesc = h('div', { class: 'serp-desc' }, C.seoDescription || autoSeoDesc());
+    const handleIn = h('input', { class: 'in mono', value: C.handle, oninput: (e) => { C.handle = slugify(e.target.value); C.handleTouched = true; serpUrl.textContent = 'grlhood.in › products › ' + (C.handle || '…'); } });
+    const refreshSeo = () => {
+      if (!C.handleTouched) { C.handle = autoHandle(); handleIn.value = C.handle; }
+      if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); }
+      if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; }
+      serpUrl.textContent = 'grlhood.in › products › ' + (C.handle || '…');
+      serpTitle.textContent = C.seoTitle || autoSeoTitle();
+      serpDesc.textContent = C.seoDescription || autoSeoDesc();
+    };
 
     const redraw = () => { C.result = null; };
     const left = h('div', { class: 'stack big' },
       h('section', { class: 'card stack' },
         h('div', { class: 'secthead' }, h('h3', null, 'Tags & collections'), h('span', { class: 'sub' }, 'These drive the storefront filters')),
-        field('Case colour', tagField('colors', C.colors, () => { redraw(); if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } }), 'The colour tag the Clear / colour filter reads.'),
-        field('Design style', tagField('styles', C.styles, () => { redraw(); if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } })),
-        field('Collection', tagField('groups', C.groups, () => { redraw(); if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } })),
+        field('Case colour', tagField('colors', C.colors, () => { redraw(); refreshSeo(); }), 'The colour tag the Clear / colour filter reads.'),
+        field('Design style', tagField('styles', C.styles, () => { redraw(); refreshSeo(); })),
+        field('Collection', tagField('groups', C.groups, () => { redraw(); refreshSeo(); })),
         field('Extra tags', h('input', { class: 'in', placeholder: 'comma separated, optional', value: C.tags.join(', '), oninput: (e) => { C.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } }), 'Added to the product on top of the colour tag.')),
       h('section', { class: 'card stack' },
         h('div', { class: 'secthead' }, h('h3', null, 'Search engine'), h('span', { class: 'sub' }, 'What Google shows and indexes')),
-        h('div', { class: 'serp' },
-          h('div', { class: 'serp-url' }, 'grlhood.in › products › ' + (C.handle || '…')),
-          h('div', { class: 'serp-title' }, C.seoTitle || autoSeoTitle()),
-          h('div', { class: 'serp-desc' }, C.seoDescription || autoSeoDesc())),
+        h('div', { class: 'serp' }, serpUrl, serpTitle, serpDesc),
         h('label', { class: 'field' }, h('span', { class: 'row between' }, 'Page title', c1), seoTitleIn),
         h('label', { class: 'field' }, h('span', { class: 'row between' }, 'Meta description', c2), seoDescIn),
         field('URL', handleIn, 'grlhood.in/products/<this>'),
