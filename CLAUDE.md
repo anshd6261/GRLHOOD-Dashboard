@@ -131,7 +131,7 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - **Visual aesthetics, spacing and hierarchy matter.** Spacing around an element must be deliberate and equal on matching sides.
 - **Line things up with the header.** Mobile toolbars (phone selector, case-type pills) start at the left edge of the header logo pill and end at the right edge of the cart icon. On desktop, column content starts at the nav's left edge and the product grid ends at the cart icon's right edge.
 - **Circles and dots sit at the same distance from the left, top and bottom** of whatever holds them (active dot in a pill, badge in a bar).
-- A control nested in a rounded corner is concentric with that corner (same gap to both edges and to the curve) — e.g. the desktop flashlight button under the header's corner.
+- A control nested in a rounded corner keeps a deliberate, generous gap from the header edges and its curve — the desktop flashlight button sits ~32px from the header's bottom and the right edge (its right edge aligns with the grid / cart-icon right edge), not hugging the curve.
 - No shadows and no double strokes on the model selector or pills: one flat glass surface, simple.
 - No colour accents on utility controls: grey glass with white or dark icons.
 - Glass-morph style, the model-selector menu font everywhere in new UI, product card names in ALL CAPS, tag reads "NEW" and sits left of the product name.
@@ -139,6 +139,8 @@ These apply to every storefront/theme task. They were given as "remember this fr
 ### Collection pages
 - Case types offered: Tough, Snap, Gloss, Clear. **"Tough MagSafe" is not shown in any case-type switcher.**
 - Collections are single-select. No collection pills row in the toolbar.
-- Desktop: a 35% side column holds everything (banner, phone, case type, sort, collection cards in a horizontal row, colour, design). No extra filter panel on desktop.
+- Desktop: a side column (width `clamp(260px, 24vw, 370px)`) holds everything (banner, phone, case type, sort, collection cards in a horizontal row, colour, design). No extra filter panel on desktop; the column scrolls on its own.
+- Mobile: the phone/model selector does NOT pin — it scrolls away with the page. Only the case-type pills follow the scroll (fade out on scroll-down, fade in on scroll-up, with a small movement threshold).
+- The flashlight button is grey glass (no colour accent); the torch icon is white with a subtle iridescent glow shown only when the torch is ON.
 - Flashlight toggle animates every visible card, one after another (100ms apart, quick and subtle).
 - No A–Z sort; Bestsellers is a sort option.
