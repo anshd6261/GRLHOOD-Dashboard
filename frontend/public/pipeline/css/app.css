@@ -878,3 +878,13 @@ tr.sel td { background: var(--pink-soft); }
 .dcard-body .row > .btn:not(.ico) { flex: 1 1 auto; min-width: 0; }
 .btn.ico { flex: none; width: 36px; padding: 0; }
 .btn.ico svg { width: 16px; height: 16px; }
+
+/* vocabulary chips: a colour's swatch and a collection's page marker */
+/* the swatch sits the same distance from the left, top and bottom of the pill */
+.chip.chip-sw { padding-left: 7px; }  /* + the 1px border = 8, matching the 8 above and below */
+.chip.sm .sw.tiny { width: 22px; height: 22px; border-width: 1px; margin-right: 9px; }
+.chip-note {
+  font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--pink); background: var(--pink-soft); border-radius: 999px;
+  padding: 3px 9px; margin-left: 9px;
+}

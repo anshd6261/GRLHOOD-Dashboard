@@ -282,18 +282,58 @@
       h('div', { class: 'row' }, h('button', { class: 'btn', disabled: !S.online, onclick: async () => { await pushSettings(); toast('Defaults saved for every device', 'ok'); } }, 'Save for every device'),
         null));
 
+    /* one picked colour becomes the three-stop swatch the storefront draws */
+    const mix = (hex, to, f) => {
+      const n = parseInt((hex || '#888888').slice(1), 16), m = parseInt(to.slice(1), 16);
+      const ch = (sh) => Math.round(((n >> sh) & 255) + (((m >> sh) & 255) - ((n >> sh) & 255)) * f);
+      return '#' + [16, 8, 0].map((sh) => ch(sh).toString(16).padStart(2, '0')).join('');
+    };
+    const triple = (hex) => [mix(hex, '#ffffff', 0.55), hex, mix(hex, '#000000', 0.45)].join(',');
+    const midOf = (sw) => { const p = String(sw || '').split(','); return (p[1] || p[0] || '#888888').trim(); };
+
     const vocabCard = (key, title, hint) => {
       const list = S.vocab[key].slice();
+      const links = (S.cloud && S.cloud.links) || {};
+      const swatches = Object.assign({}, (S.cloud && S.cloud.swatches) || {});
       const chips = h('div', { class: 'chips' });
       const draw = () => {
         chips.replaceChildren();
-        list.forEach((n, i) => chips.appendChild(h('span', { class: 'chip sm' }, n,
-          h('button', { class: 'ibtn xbtn', title: 'Remove', onclick: () => { list.splice(i, 1); draw(); } }, icon('x')))));
+        list.forEach((n, i) => {
+          const bits = [];
+          if (key === 'colors') {
+            const pick = h('input', { type: 'color', class: 'sw tiny', value: midOf(swatches[n]),
+              title: 'Swatch for ' + n, oninput: (e) => { swatches[n] = triple(e.target.value); } });
+            bits.push(pick);
+          }
+          bits.push(n);
+          if (key === 'groups' && links[n]) bits.push(h('i', { class: 'chip-note', title: 'Its page: /collections/' + links[n] }, 'page'));
+          bits.push(h('button', { class: 'ibtn xbtn', title: 'Remove', onclick: () => { list.splice(i, 1); draw(); } }, icon('x')));
+          chips.appendChild(h('span', { class: 'chip sm' + (key === 'colors' ? ' chip-sw' : '') }, bits));
+        });
       };
       draw();
       const addIn = h('input', { class: 'in sm', placeholder: 'Add…', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { list.push(e.target.value.trim()); e.target.value = ''; draw(); } } });
       const save = h('button', { class: 'btn sm', disabled: !S.online, onclick: async () => {
-        try { await G.api.put('/state/' + key, { value: list }); S.vocab[key] = list.slice(); toast(title + ' saved', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+        try {
+          await G.api.put('/state/' + key, { value: list });
+          if (key === 'colors') { await G.api.put('/state/swatches', { value: swatches }); }
+          S.vocab[key] = list.slice();
+          if (key === 'colors') S.cloud.swatches = swatches;
+          toast(title + ' saved', 'ok');
+          if (key === 'groups') {
+            /* a collection the storefront has never seen gets its own page, so it
+               shows up in the filters, both scrollers and at its own address */
+            const fresh = list.filter((n) => !links[n]);
+            for (const n of fresh) {
+              try {
+                const r = await G.api.post('/collection', { group: n });
+                links[n] = r.handle;
+                toast(r.made ? '“' + n + '” now has its page' : '“' + n + '” linked to its page', 'ok');
+              } catch (e) { toast('“' + n + '”: ' + e.message, 'bad'); }
+            }
+            if (fresh.length) { S.cloud.links = links; draw(); }
+          }
+        } catch (e) { toast(e.message, 'bad'); }
       } }, 'Save');
       return h('div', { class: 'card stack s' }, h('h3', null, title), hint ? h('p', { class: 'sub' }, hint) : null, chips,
         h('div', { class: 'row' }, addIn, save));
@@ -317,9 +357,9 @@
         h('div', { class: 'stack s' },
           h('div', { class: 'secthead' }, h('h3', null, 'Storefront vocabulary'), h('span', { class: 'sub' }, 'Shared by every device')),
           h('div', { class: 'gauto', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' } },
-            vocabCard('groups', 'Collections', 'Collection filter on grlhood.in'),
+            vocabCard('groups', 'Collections', 'Each one gets its own page, and shows in the filters and both scrollers'),
             vocabCard('styles', 'Design styles', 'Design style filter'),
-            vocabCard('colors', 'Case colours', 'Colour filter and swatches')))));
+            vocabCard('colors', 'Case colours', 'The colour filter; tap a dot to set its swatch')))));
   };
   async function pushSettings(quiet) {
     if (!S.online) return;

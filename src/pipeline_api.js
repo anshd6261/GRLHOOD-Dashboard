@@ -42,7 +42,11 @@ const SHOP_FIELDS = {
     models: ['custom', 'grl_models', 'json'],
     styles: ['custom', 'grl_design_styles', 'list.single_line_text_field'],
     groups: ['custom', 'grl_collection_groups', 'list.single_line_text_field'],
-    colors: ['custom', 'grl_case_colors', 'list.single_line_text_field']
+    colors: ['custom', 'grl_case_colors', 'list.single_line_text_field'],
+    /* group name -> the collection handle that holds its page, so the theme
+       never has to guess; and colour name -> the swatch the filters draw */
+    links: ['custom', 'grl_collection_links', 'json'],
+    swatches: ['custom', 'grl_color_swatches', 'json']
 };
 async function readShopFields() {
     const parts = Object.keys(SHOP_FIELDS).map((k) =>
@@ -214,6 +218,89 @@ function mountPipeline(app) {
     }));
 
     r.get('/models/catalog', h(async () => ({ catalog: await themeCatalog() })));
+
+    // ---- a collection page for a group added in the pipeline
+    const slug = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    async function groupLinks() { return (await readShopFields()).links || {}; }
+    /* every active product whose collection_group metafield names this group */
+    async function productsInGroup(group) {
+        const want = String(group).trim().toLowerCase();
+        const out = [];
+        let c = null;
+        for (let guard = 0; guard < 40; guard++) {
+            const d = await gql(`query($c:String){ products(first:250, after:$c, query:"status:active"){
+                pageInfo{ hasNextPage endCursor }
+                nodes{ id groups: metafield(namespace:"custom", key:"collection_group"){ value } } } }`, { c });
+            for (const p of d.products.nodes) {
+                let g = [];
+                try { g = JSON.parse((p.groups && p.groups.value) || '[]'); } catch (e) { g = []; }
+                if (g.some((x) => String(x).trim().toLowerCase() === want)) out.push(p.id);
+            }
+            if (!d.products.pageInfo.hasNextPage) break;
+            c = d.products.pageInfo.endCursor;
+        }
+        return out;
+    }
+    async function addToCollection(collectionId, productIds) {
+        for (let i = 0; i < productIds.length; i += 100) {
+            const d = await gql(`mutation($id:ID!,$ids:[ID!]!){ collectionAddProducts(id:$id, productIds:$ids){ userErrors{ field message } } }`,
+                { id: collectionId, ids: productIds.slice(i, i + 100) });
+            fail(d.collectionAddProducts.userErrors, 'add to collection');
+        }
+    }
+    r.post('/collection', h(async (req) => {
+        const group = String(req.body.group || '').trim();
+        if (!group) throw new Error('no group given');
+        const links = await groupLinks();
+        const wanted = links[group] || slug(group);
+        /* reuse the page if one is already there, under the recorded handle or the plain one */
+        let d = await gql(`query($h:String!){ collectionByHandle(handle:$h){ id handle title templateSuffix } }`, { h: wanted });
+        let col = d.collectionByHandle;
+        let made = false;
+        if (!col) {
+            const seoTitle = (group + ' Phone Cases | iPhone & Android | GRLHOOD').slice(0, 68);
+            const seoDesc = ('Shop the ' + group + ' collection at GRLHOOD. Tough, snap, glass and clear phone cases for iPhone and Android, printed in India. Pick your exact model.').slice(0, 230);
+            const c = await gql(`mutation($input:CollectionInput!){ collectionCreate(input:$input){
+                collection{ id handle title } userErrors{ field message } } }`, {
+                input: {
+                    title: group, handle: slug(group), templateSuffix: 'aesthetic', sortOrder: 'BEST_SELLING',
+                    descriptionHtml: '<p>The ' + group + ' collection from GRLHOOD.</p>',
+                    seo: { title: seoTitle, description: seoDesc }
+                }
+            });
+            fail(c.collectionCreate.userErrors, 'create collection');
+            col = c.collectionCreate.collection;
+            made = true;
+        } else if (col.templateSuffix !== 'aesthetic') {
+            const u = await gql(`mutation($input:CollectionInput!){ collectionUpdate(input:$input){ userErrors{ field message } } }`,
+                { input: { id: col.id, templateSuffix: 'aesthetic' } });
+            fail(u.collectionUpdate.userErrors, 'set collection template');
+        }
+        /* a collection made through the API reaches no sales channel on its own,
+           so its page would 404; put it on every channel the shop sells through */
+        try {
+            const pubs = await gql(`{ publications(first:25){ nodes{ id name } } }`);
+            const inputs = pubs.publications.nodes.map((x) => ({ publicationId: x.id }));
+            if (inputs.length) {
+                const pr = await gql(`mutation($id:ID!,$in:[PublicationInput!]!){ publishablePublish(id:$id, input:$in){ userErrors{ field message } } }`,
+                    { id: col.id, in: inputs });
+                fail(pr.publishablePublish.userErrors, 'publish collection');
+            }
+        } catch (e) { /* reported below through `channels` */ }
+        let channels = 0;
+        try {
+            const chk = await gql(`query($id:ID!){ collection(id:$id){ resourcePublicationsV2(first:25){ nodes{ isPublished } } } }`, { id: col.id });
+            channels = chk.collection.resourcePublicationsV2.nodes.filter((x) => x.isPublished).length;
+        } catch (e) { channels = 0; }
+        const ids = await productsInGroup(group);
+        if (ids.length) await addToCollection(col.id, ids);
+        links[group] = col.handle;
+        await writeShopField('links', links);
+        const sh = await shop();
+        const base = (sh.primaryDomain && sh.primaryDomain.url) || ('https://' + sh.myshopifyDomain);
+        return { handle: col.handle, made, channels, products: ids.length, url: base.replace(/\/$/, '') + '/collections/' + col.handle };
+    }));
+
 
     // ---- files (Shopify Files is the pipeline's storage)
     r.post('/staged', h(async (req) => {
@@ -431,7 +518,23 @@ function mountPipeline(app) {
             fail(fix.metafieldsSet.userErrors, 'filter metafields');
             got = (await read()).product || {};
         }
+        /* keep each group's own page stocked as products are published into it */
+        let joined = [];
+        if (groups.length) {
+            try {
+                const links = await groupLinks();
+                for (const g of groups) {
+                    const hnd = links[g];
+                    if (!hnd) continue;
+                    const cd = await gql(`query($h:String!){ collectionByHandle(handle:$h){ id } }`, { h: hnd });
+                    if (!cd.collectionByHandle) continue;
+                    await addToCollection(cd.collectionByHandle.id, [pid]);
+                    joined.push(g);
+                }
+            } catch (e) { joined = []; }
+        }
         return {
+            joined,
             seoTitle, seoDesc, handle: got.handle || '', url: got.onlineStoreUrl || '', tags: got.tags || [],
             styles: got.m1 && got.m1.value ? JSON.parse(got.m1.value) : [],
             groups: got.m2 && got.m2.value ? JSON.parse(got.m2.value) : []
