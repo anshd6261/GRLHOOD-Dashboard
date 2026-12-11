@@ -1,0 +1,428 @@
+/* GRLHOOD Pipeline API  —  /api/pipeline/*
+   Backend of the product pipeline website (frontend/public/pipeline).
+   The browser does the rendering; this file only talks to Shopify, Dropbox and NBE
+   with the credentials that already live in the server's environment.
+
+   Every request needs the header  x-pipeline-key.
+   Its value is PIPELINE_KEY, or FACTORY_CLOUD_TOKEN, or "grlhood" when neither is set. */
+const path = require('path');
+const express = require('express');
+const axios = require('axios');
+const { graphqlRequest } = require('./shopify');
+const dropbox = require('./dropbox');
+
+const NS = 'grl_pipeline';
+const passcode = () => (process.env.PIPELINE_KEY || process.env.FACTORY_CLOUD_TOKEN || 'grlhood').trim();
+const onDefaultPasscode = () => !process.env.PIPELINE_KEY && !process.env.FACTORY_CLOUD_TOKEN;
+const dropboxReady = () => !!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET);
+const gid = (id) => String(id).split('/').pop();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function gql(query, variables) {
+    return graphqlRequest(query, variables || {});
+}
+function fail(errors, what) {
+    if (errors && errors.length) {
+        throw new Error(what + ': ' + errors.map((e) => (e.field ? e.field.join('.') + ' ' : '') + e.message).join('; '));
+    }
+}
+
+let shopCache = null;
+async function shop() {
+    if (shopCache) return shopCache;
+    const d = await gql(`{ shop { id name myshopifyDomain primaryDomain { url } } }`);
+    shopCache = d.shop;
+    return shopCache;
+}
+
+// ------------------------------------------------------------ shop metafields
+const SHOP_FIELDS = {
+    config: [NS, 'config', 'json'],
+    registry: [NS, 'registry', 'json'],
+    models: ['custom', 'grl_models', 'json'],
+    styles: ['custom', 'grl_design_styles', 'list.single_line_text_field'],
+    groups: ['custom', 'grl_collection_groups', 'list.single_line_text_field'],
+    colors: ['custom', 'grl_case_colors', 'list.single_line_text_field']
+};
+async function readShopFields() {
+    const parts = Object.keys(SHOP_FIELDS).map((k) =>
+        `${k}: metafield(namespace:"${SHOP_FIELDS[k][0]}", key:"${SHOP_FIELDS[k][1]}"){ value updatedAt }`);
+    const d = await gql(`{ shop { ${parts.join(' ')} } }`);
+    const out = {};
+    for (const k of Object.keys(SHOP_FIELDS)) {
+        const f = d.shop[k];
+        let v = null;
+        if (f && f.value) { try { v = JSON.parse(f.value); } catch (e) { v = null; } }
+        out[k] = v;
+    }
+    return out;
+}
+async function writeShopField(name, value) {
+    const def = SHOP_FIELDS[name];
+    if (!def) throw new Error('unknown field ' + name);
+    const s = await shop();
+    const d = await gql(`mutation($mf:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$mf){ metafields{ key updatedAt } userErrors{ field message } } }`,
+        { mf: [{ ownerId: s.id, namespace: def[0], key: def[1], type: def[2], value: JSON.stringify(value) }] });
+    fail(d.metafieldsSet.userErrors, 'save ' + name);
+    return true;
+}
+
+// ------------------------------------------------------- storefront catalogue
+/* the model lists that are built into the live theme (collection model bar) */
+function extractLiteral(src, name) {
+    const at = src.indexOf('var ' + name + ' =');
+    if (at < 0) return null;
+    let i = src.indexOf('=', at) + 1;
+    while (src[i] === ' ') i++;
+    const open = src[i], close = open === '[' ? ']' : '}';
+    if (open !== '[' && open !== '{') return null;
+    let depth = 0, inStr = false, q = '';
+    for (let j = i; j < src.length; j++) {
+        const c = src[j];
+        if (inStr) { if (c === '\\') j++; else if (c === q) inStr = false; continue; }
+        if (c === '"' || c === "'") { inStr = true; q = c; continue; }
+        if (c === open) depth++;
+        else if (c === close) { depth--; if (depth === 0) { try { return JSON.parse(src.slice(i, j + 1)); } catch (e) { return null; } } }
+    }
+    return null;
+}
+/* theme JSON files start with a comment block */
+function parseThemeJson(src) {
+    try { return JSON.parse(String(src || '').replace(/^\s*\/\*[\s\S]*?\*\//, '')); } catch (e) { return null; }
+}
+function schemaDefaults(liquid) {
+    const m = String(liquid || '').match(/\{%-?\s*schema\s*-?%\}([\s\S]*?)\{%-?\s*endschema\s*-?%\}/);
+    const out = {};
+    if (!m) return out;
+    try { (JSON.parse(m[1]).settings || []).forEach((x) => { if (x.id && x.default !== undefined) out[x.id] = x.default; }); } catch (e) { /* ignore */ }
+    return out;
+}
+function findBlock(node, type) {
+    if (!node || typeof node !== 'object') return null;
+    if (node.type === type && node.settings) return node;
+    for (const k of Object.keys(node)) { const hit = findBlock(node[k], type); if (hit) return hit; }
+    return null;
+}
+/* Everything the storefront's model selector is built from:
+   the lists inside the live theme, the theme settings layered on top, and whether
+   the theme reads the pipeline's own changes (shop metafield custom.grl_models). */
+async function themeCatalog() {
+    const t = await gql(`{ themes(first:1, roles:[MAIN]){ nodes{ id name } } }`);
+    const theme = t.themes.nodes[0];
+    if (!theme) throw new Error('no live theme');
+    const names = ['snippets/grl-model-bar.liquid', 'sections/grl-quick-add.liquid', 'config/settings_data.json', 'templates/product.json', 'snippets/grlhood-model-selector.liquid'];
+    const f = await gql(`query($id:ID!,$n:[String!]!){ theme(id:$id){ files(filenames:$n, first:10){ nodes{ filename body{ ... on OnlineStoreThemeFileBodyText{ content } } } } } }`, { id: theme.id, n: names });
+    const file = {};
+    f.theme.files.nodes.forEach((n) => { file[n.filename] = n.body ? n.body.content || '' : ''; });
+    const src = file[names[0]] || '';
+    const qaLiquid = file[names[1]] || '';
+    const sd = parseThemeJson(file[names[2]]) || {};
+    const cur = sd.current && typeof sd.current === 'object' ? sd.current : ((sd.presets || {})[sd.current] || {});
+    const qaSet = Object.assign(schemaDefaults(qaLiquid), ((cur.sections || {})['grl-quick-add'] || {}).settings || {});
+    const pdp = (findBlock(parseThemeJson(file[names[3]]), 'model-selector') || {}).settings || {};
+    const str = (v) => String(v || '');
+    return {
+        theme: theme.name,
+        apple: extractLiteral(src, 'aList') || [],
+        samsungTough: extractLiteral(src, 'sD') || [],
+        samsungSnap: extractLiteral(src, 'sS') || [],
+        clear: extractLiteral(src, 'clearData') || {},
+        builtInAdds: extractLiteral(src, 'defaultAdds') || {},
+        builtInNew: Object.keys(extractLiteral(src, 'newTagModels') || {}),
+        settings: {
+            collection: { armoured: str(qaSet.qa_add_armoured), slim: str(qaSet.qa_add_slim), glass: str(qaSet.qa_add_glass), silicone: str(qaSet.qa_add_silicone), remove: str(qaSet.qa_remove_models), new: str(qaSet.qa_new_models), low: '' },
+            product: { armoured: str(pdp.add_armoured), slim: str(pdp.add_slim), glass: str(pdp.add_glass), silicone: str(pdp.add_silicone), remove: str(pdp.remove_models), new: str(pdp.new_models), low: str(pdp.low_stock_models) }
+        },
+        hooked: {
+            collection: qaLiquid.indexOf('grl_models') > -1 && src.indexOf('data-p-untag') > -1,
+            product: (file[names[4]] || '').indexOf('grl_models') > -1
+        }
+    };
+}
+
+// ------------------------------------------------------------------ products
+const VARIANTS = [
+    { title: 'MagSafe Armoured', match: (c) => c.includes('magsafe') },
+    { title: 'Glass Case', match: (c) => c.includes('glass') },
+    { title: 'Slim Snap Case', match: (c) => c.includes('slim') || c.includes('snap') },
+    { title: 'Double Armoured', match: (c) => (c.includes('armour') || c.includes('armor')) && !c.includes('magsafe') }
+];
+const SEO_MAP = [['Double Armoured', 'Tough Case'], ['Slim Snap', 'Snap Case'], ['Glass', 'Gloss Case'], ['MagSafe', 'Tough MagSafe'], ['Silicone', 'Silicone Clear']];
+const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+async function nextSku() {
+    let cur = null, mx = 0, pages = 0;
+    for (;;) {
+        const d = await gql(`query($c:String){ productVariants(first:250, after:$c){ pageInfo{ hasNextPage endCursor } nodes{ sku } } }`, { c: cur });
+        const pv = d.productVariants;
+        pv.nodes.forEach((n) => { if (n.sku && /^\d+$/.test(n.sku)) mx = Math.max(mx, parseInt(n.sku, 10)); });
+        pages++;
+        if (!pv.pageInfo.hasNextPage || pages > 40) break;
+        cur = pv.pageInfo.endCursor;
+    }
+    return String(mx + 1);
+}
+async function waitForMedia(productId, ids, maxMs) {
+    const started = Date.now();
+    for (;;) {
+        const d = await gql(`query($id:ID!){ product(id:$id){ media(first:100){ nodes{ id status } } } }`, { id: productId });
+        const nodes = d.product ? d.product.media.nodes : [];
+        const mine = nodes.filter((n) => ids.indexOf(n.id) > -1);
+        const failed = mine.filter((n) => n.status === 'FAILED');
+        if (failed.length) return { ready: false, failed: failed.map((n) => n.id) };
+        if (mine.length && mine.every((n) => n.status === 'READY')) return { ready: true };
+        if (Date.now() - started > maxMs) return { ready: false, timeout: true };
+        await sleep(1500);
+    }
+}
+
+// --------------------------------------------------------------------- router
+function mountPipeline(app) {
+    /* the site itself (also served from frontend/dist after a build) */
+    app.use('/pipeline', express.static(path.join(__dirname, '../frontend/public/pipeline')));
+
+    const r = express.Router();
+    r.use((req, res, next) => {
+        if ((req.get('x-pipeline-key') || '') !== passcode()) return res.status(401).json({ ok: false, error: 'Wrong passcode' });
+        next();
+    });
+    const h = (fn) => async (req, res) => {
+        try { res.json(Object.assign({ ok: true }, await fn(req, res))); }
+        catch (e) {
+            console.error('[PIPELINE]', req.method, req.path, e.message);
+            res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 600) });
+        }
+    };
+
+    r.get('/status', h(async () => {
+        const s = await shop();
+        return {
+            shop: s.name, domain: s.myshopifyDomain, storefront: s.primaryDomain ? s.primaryDomain.url : '',
+            dropbox: dropboxReady() && !onDefaultPasscode(),
+            dropboxLocked: dropboxReady() && onDefaultPasscode(),
+            nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY),
+            defaultPasscode: onDefaultPasscode()
+        };
+    }));
+
+    r.get('/state', h(async () => readShopFields()));
+    r.put('/state/:name', h(async (req) => {
+        const name = req.params.name;
+        if (!SHOP_FIELDS[name]) throw new Error('unknown field ' + name);
+        await writeShopField(name, req.body.value);
+        return {};
+    }));
+
+    r.get('/models/catalog', h(async () => ({ catalog: await themeCatalog() })));
+
+    // ---- files (Shopify Files is the pipeline's storage)
+    r.post('/staged', h(async (req) => {
+        const input = (req.body.files || []).map((f) => ({
+            resource: f.resource || 'FILE', filename: f.filename, mimeType: f.mimeType,
+            httpMethod: 'POST', fileSize: String(f.fileSize)
+        }));
+        const d = await gql(`mutation($input:[StagedUploadInput!]!){ stagedUploadsCreate(input:$input){
+            stagedTargets{ url resourceUrl parameters{ name value } } userErrors{ field message } } }`, { input });
+        fail(d.stagedUploadsCreate.userErrors, 'staged upload');
+        return { targets: d.stagedUploadsCreate.stagedTargets };
+    }));
+    r.post('/files', h(async (req) => {
+        const files = (req.body.files || []).map((f) => ({
+            originalSource: f.resourceUrl, contentType: f.contentType || 'FILE', filename: f.filename, alt: f.alt || ''
+        }));
+        const d = await gql(`mutation($files:[FileCreateInput!]!){ fileCreate(files:$files){ files{ id fileStatus } userErrors{ field message } } }`, { files });
+        fail(d.fileCreate.userErrors, 'file create');
+        const ids = d.fileCreate.files.map((f) => f.id);
+        const started = Date.now();
+        let nodes = [];
+        for (;;) {
+            const q = await gql(`query($ids:[ID!]!){ nodes(ids:$ids){ id ... on GenericFile{ url fileStatus } ... on MediaImage{ fileStatus image{ url } } } }`, { ids });
+            nodes = q.nodes.map((n) => ({ id: n.id, status: n.fileStatus, url: n.url || (n.image ? n.image.url : '') }));
+            if (nodes.every((n) => n.status === 'READY' && n.url) || nodes.some((n) => n.status === 'FAILED')) break;
+            if (Date.now() - started > 45000) break;
+            await sleep(1200);
+        }
+        return { files: nodes };
+    }));
+    r.post('/files/delete', h(async (req) => {
+        const ids = (req.body.ids || []).filter(Boolean);
+        if (!ids.length) return { deleted: [] };
+        const d = await gql(`mutation($ids:[ID!]!){ fileDelete(fileIds:$ids){ deletedFileIds userErrors{ field message } } }`, { ids });
+        fail(d.fileDelete.userErrors, 'file delete');
+        return { deleted: d.fileDelete.deletedFileIds };
+    }));
+
+    // ---- products
+    r.get('/products', h(async (req) => {
+        const d = await gql(`query($c:String,$q:String){ products(first:20, after:$c, query:$q, sortKey:CREATED_AT, reverse:true){
+            pageInfo{ hasNextPage endCursor }
+            nodes{ id title handle status createdAt
+              featuredMedia{ preview{ image{ url(transform:{maxWidth:240}) } } }
+              variants(first:1){ nodes{ sku } }
+              media(first:40){ nodes{ alt } }
+              design: metafield(namespace:"custom", key:"grl_design"){ value }
+              groups: metafield(namespace:"custom", key:"collection_group"){ value } } } }`,
+            { c: req.query.cursor || null, q: req.query.q || null });
+        const s = await shop();
+        return {
+            next: d.products.pageInfo.hasNextPage ? d.products.pageInfo.endCursor : null,
+            products: d.products.nodes.map((p) => {
+                const alts = p.media.nodes.map((m) => m.alt || '');
+                const models = {};
+                alts.forEach((a) => { const m = a.match(/\[grl-model:([^\]]+)\]/i); if (m) models[m[1].toLowerCase()] = (models[m[1].toLowerCase()] || 0) + 1; });
+                let design = null, groups = [];
+                try { design = p.design ? JSON.parse(p.design.value) : null; } catch (e) { design = null; }
+                try { groups = p.groups ? JSON.parse(p.groups.value) : []; } catch (e) { groups = []; }
+                return {
+                    id: p.id, title: p.title, handle: p.handle, status: p.status, createdAt: p.createdAt,
+                    image: p.featuredMedia && p.featuredMedia.preview && p.featuredMedia.preview.image ? p.featuredMedia.preview.image.url : '',
+                    sku: p.variants.nodes[0] ? p.variants.nodes[0].sku : '', media: alts.length, models, design, groups,
+                    admin: 'https://' + s.myshopifyDomain + '/admin/products/' + gid(p.id)
+                };
+            })
+        };
+    }));
+
+    r.post('/product/create', h(async (req) => {
+        const title = String(req.body.title || '').trim();
+        const handle = String(req.body.templateHandle || 'template-case').trim();
+        if (!title) throw new Error('enter a product name');
+        const t = await gql(`query($q:String!){ products(first:1, query:$q){ nodes{ id handle title } } }`, { q: 'handle:' + handle });
+        const tpl = t.products.nodes.filter((n) => n.handle === handle)[0];
+        if (!tpl) throw new Error('template product not found: ' + handle);
+        const d = await gql(`mutation($id:ID!,$t:String!){ productDuplicate(productId:$id, newTitle:$t, includeImages:false, newStatus:DRAFT){
+            newProduct{ id handle variants(first:100){ nodes{ id title } } } userErrors{ field message } } }`, { id: tpl.id, t: title });
+        fail(d.productDuplicate.userErrors, 'duplicate template');
+        const p = d.productDuplicate.newProduct;
+        const s = await shop();
+        return { productId: p.id, handle: p.handle, variants: p.variants.nodes, admin: 'https://' + s.myshopifyDomain + '/admin/products/' + gid(p.id) };
+    }));
+
+    r.post('/product/media', h(async (req) => {
+        const media = (req.body.media || []).map((m) => ({ originalSource: m.resourceUrl, mediaContentType: 'IMAGE', alt: m.alt || '' }));
+        const d = await gql(`mutation($pid:ID!,$m:[CreateMediaInput!]!){ productCreateMedia(productId:$pid, media:$m){ media{ id } mediaUserErrors{ field message } } }`,
+            { pid: req.body.productId, m: media });
+        fail(d.productCreateMedia.mediaUserErrors, 'attach images');
+        return { mediaIds: d.productCreateMedia.media.map((m) => m.id) };
+    }));
+
+    r.post('/product/sku', h(async (req) => {
+        const pid = req.body.productId;
+        const sku = req.body.sku ? String(req.body.sku) : await nextSku();
+        const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ id title } } } }`, { id: pid });
+        const variants = pv.product.variants.nodes;
+        const d = await gql(`mutation($pid:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$pid, variants:$v){ userErrors{ field message } } }`,
+            { pid, v: variants.map((v) => ({ id: v.id, inventoryItem: { sku }, taxable: true })) });
+        fail(d.productVariantsBulkUpdate.userErrors, 'set SKU');
+        return { sku, variants };
+    }));
+
+    /* hero image per case-type variant: first view whose name matches the variant */
+    r.post('/product/heroes', h(async (req) => {
+        const pid = req.body.productId;
+        const views = req.body.views || [];               // [{ name, mediaId }]
+        const ids = views.map((v) => v.mediaId);
+        const wait = await waitForMedia(pid, ids, 40000);
+        const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ id title } } } }`, { id: pid });
+        const variants = pv.product.variants.nodes;
+        const vm = [];
+        for (const spec of VARIANTS) {
+            const v = variants.filter((x) => x.title.includes(spec.title))[0];
+            if (!v) continue;
+            const hit = views.filter((u) => spec.match(norm(u.name)))[0];
+            if (hit) vm.push({ variantId: v.id, mediaIds: [hit.mediaId] });
+        }
+        if (vm.length) {
+            const d = await gql(`mutation($pid:ID!,$vm:[ProductVariantAppendMediaInput!]!){ productVariantAppendMedia(productId:$pid, variantMedia:$vm){ userErrors{ field message } } }`, { pid, vm });
+            fail(d.productVariantAppendMedia.userErrors, 'variant images');
+        }
+        return { heroes: vm.length, mediaReady: wait.ready, mediaFailed: wait.failed || [] };
+    }));
+
+    r.post('/product/details', h(async (req) => {
+        const b = req.body, pid = b.productId, title = String(b.title || '').trim(), sku = String(b.sku || '');
+        const colors = b.colors || [], styles = b.styles || [], groups = b.groups || [];
+        const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ title } } } }`, { id: pid });
+        let seoVar = 'Tough Case';
+        for (const sm of SEO_MAP) { if (pv.product.variants.nodes.some((v) => v.title.includes(sm[0]))) { seoVar = sm[1]; break; } }
+        const seoTitle = title + ' — Phone Case | GIRLHOOD ' + seoVar;
+        const mfs = [
+            { namespace: 'custom', key: 'design_style', type: 'list.single_line_text_field', value: JSON.stringify(styles) },
+            { namespace: 'custom', key: 'collection_group', type: 'list.single_line_text_field', value: JSON.stringify(groups) },
+            { namespace: 'mm-google-shopping', key: 'age_group', type: 'single_line_text_field', value: 'adult' },
+            { namespace: 'mm-google-shopping', key: 'condition', type: 'single_line_text_field', value: 'new' },
+            { namespace: 'mm-google-shopping', key: 'gender', type: 'single_line_text_field', value: 'female' }
+        ];
+        if (sku) mfs.push({ namespace: 'mm-google-shopping', key: 'mpn', type: 'single_line_text_field', value: sku });
+        if (b.design) mfs.push({ namespace: 'custom', key: 'grl_design', type: 'json', value: JSON.stringify(b.design) });
+        const d = await gql(`mutation($p:ProductUpdateInput!){ productUpdate(product:$p){ userErrors{ field message } } }`,
+            { p: { id: pid, tags: colors, descriptionHtml: '', seo: { title: seoTitle, description: '' }, metafields: mfs } });
+        fail(d.productUpdate.userErrors, 'product details');
+        /* verify what landed; retry the filter metafields once if they are missing */
+        const read = () => gql(`query($id:ID!){ product(id:$id){ tags seo{ title }
+            m1: metafield(namespace:"custom", key:"design_style"){ value }
+            m2: metafield(namespace:"custom", key:"collection_group"){ value } } }`, { id: pid });
+        let got = (await read()).product || {};
+        const missing = (styles.length && !(got.m1 && got.m1.value && got.m1.value !== '[]')) ||
+            (groups.length && !(got.m2 && got.m2.value && got.m2.value !== '[]'));
+        if (missing) {
+            const fix = await gql(`mutation($mf:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$mf){ userErrors{ field message } } }`, { mf: [
+                { ownerId: pid, namespace: 'custom', key: 'design_style', type: 'list.single_line_text_field', value: JSON.stringify(styles) },
+                { ownerId: pid, namespace: 'custom', key: 'collection_group', type: 'list.single_line_text_field', value: JSON.stringify(groups) }] });
+            fail(fix.metafieldsSet.userErrors, 'filter metafields');
+            got = (await read()).product || {};
+        }
+        return {
+            seoTitle, tags: got.tags || [],
+            styles: got.m1 && got.m1.value ? JSON.parse(got.m1.value) : [],
+            groups: got.m2 && got.m2.value ? JSON.parse(got.m2.value) : []
+        };
+    }));
+
+    r.post('/product/design', h(async (req) => {
+        const d = await gql(`mutation($mf:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$mf){ userErrors{ field message } } }`,
+            { mf: [{ ownerId: req.body.productId, namespace: 'custom', key: 'grl_design', type: 'json', value: JSON.stringify(req.body.design) }] });
+        fail(d.metafieldsSet.userErrors, 'design record');
+        return {};
+    }));
+
+    // ---- Dropbox: a short-lived token so the browser can upload large print files directly
+    r.post('/dropbox/token', h(async () => {
+        /* the Dropbox token reaches the order folders too, so it is never handed out behind the shared default passcode */
+        if (onDefaultPasscode()) throw new Error('Set PIPELINE_KEY on the server to use Dropbox from the pipeline');
+        const token = await dropbox.getAccessToken();
+        return { token };
+    }));
+
+    // ---- NBE supplier portal: print file as a vendor image, name = SKU (strict)
+    r.post('/nbe/vendor-image', h(async (req) => {
+        const base = (process.env.NBE_API_BASE || '').trim().replace(/\/+$/, '').replace(/\/api\/external$/, '');
+        const key = (process.env.NBE_API_KEY || '').trim();
+        if (!base || !key) throw new Error('NBE is not configured on the server (NBE_API_BASE / NBE_API_KEY)');
+        const sku = String(req.body.sku || '').trim();
+        const url = String(req.body.url || '');
+        if (!sku) throw new Error('SKU missing');
+        if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) throw new Error('print file must be a Shopify Files URL');
+        const file = await axios.get(url, { responseType: 'arraybuffer', timeout: 40000 });
+        const FormData = require('form-data');
+        const form = new FormData();
+        form.append('name', sku);
+        /* print files are stored with an 8-byte marker in front (see store.js, wrapBin) */
+        let bytes = Buffer.from(file.data);
+        if (bytes.slice(0, 8).toString('latin1') === 'GRLBIN1\n') bytes = bytes.slice(8);
+        if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error('the saved print file is not a JPEG');
+        form.append('image', bytes, { filename: req.body.filename || (sku + '.jpg'), contentType: 'image/jpeg' });
+        const up = await axios.post(base + '/api/external/vendor-images/', form, {
+            headers: Object.assign({ 'X-Customer-Api-Key': key }, form.getHeaders()),
+            timeout: 45000, maxBodyLength: Infinity, maxContentLength: Infinity, validateStatus: () => true
+        });
+        if (up.status < 200 || up.status >= 300) {
+            throw new Error('NBE upload http ' + up.status + ' ' + JSON.stringify(up.data).slice(0, 160));
+        }
+        return { bytes: bytes.length, nbe: up.data && up.data.id ? up.data.id : true };
+    }));
+
+    app.use('/api/pipeline', r);
+}
+
+module.exports = { mountPipeline };

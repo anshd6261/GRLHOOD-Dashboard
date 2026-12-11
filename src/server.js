@@ -26,6 +26,7 @@ const { uploadOrderPayload } = require('./dropbox');
 const analytics = require('./analytics');
 const seo = require('./seo');
 const { mountCloud } = require('./cloud_relay');
+const { mountPipeline } = require('./pipeline_api');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -1325,6 +1326,9 @@ app.post('/api/seo/execute-all', async (req, res) => {
 
 // Cloud relay + control website (must be registered BEFORE the SPA catch-all)
 mountCloud(app);
+
+// GRLHOOD Pipeline: product pipeline website (/pipeline) + its API (/api/pipeline)
+mountPipeline(app);
 
 // 10. Catch-All for Frontend
 app.get(/.*/, (req, res) => {

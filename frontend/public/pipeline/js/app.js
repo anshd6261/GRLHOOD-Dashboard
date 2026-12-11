@@ -1,0 +1,330 @@
+/* GRLHOOD Pipeline — interface core: shell, navigation, Home, Settings */
+(function () {
+  'use strict';
+  const G = window.GRL, E = window.GRLEngine;
+  const UI = (G.ui = {});
+  const S = (UI.S = {
+    tab: 'home', online: false, authFail: false, status: null, cloud: null, err: '',
+    templates: [], T: null,
+    vocab: {
+      styles: ['Animal Print', 'Bows', 'Floral', 'Glitter', 'Gradient', 'Graphic', 'Hearts', 'Lace', 'Lips', 'Marble', 'Solid', 'Stars', 'Typography'],
+      groups: ['Amore', 'Clear', 'Coquette', 'Dead Pretty', 'Stranger Things', 'Wild'],
+      colors: ['White', 'Black', 'Pink', 'Red', 'Blue', 'Green', 'Purple', 'Brown', 'Beige', 'Gray', 'Multicolor']
+    }
+  });
+  const views = (UI.views = {});
+
+  // -------------------------------------------------------------- dom
+  function h(tag, props) {
+    const el = document.createElement(tag);
+    if (props) {
+      for (const k in props) {
+        const v = props[k];
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'class') el.className = v;
+        else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+        else if (k.slice(0, 2) === 'on' && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else if (k === 'html') el.innerHTML = v;
+        else if (k in el && k !== 'list' && typeof v !== 'string') el[k] = v;
+        else el.setAttribute(k, v === true ? '' : v);
+      }
+    }
+    for (let i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, kid) {
+    if (kid === null || kid === undefined || kid === false) return;
+    if (Array.isArray(kid)) kid.forEach((k) => add(el, k));
+    else el.appendChild(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  const $ = (s, r) => (r || document).querySelector(s);
+  const ICON = {
+    home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+    create: 'M12 5v14M5 12h14',
+    products: 'M4 7.5 12 3l8 4.5v9L12 21l-8-4.5zM4 7.5 12 12l8-4.5M12 12v9',
+    mockups: 'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7h3v3H9z',
+    models: 'M4 6h16M4 12h16M4 18h10',
+    settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.200L14.200 3h-4l-.4 2.700a7 7 0 0 0-2 1.200l-2.300-1-2 3.400 2 1.500a7 7 0 0 0 0 2.400l-2 1.500 2 3.400 2.300-1a7 7 0 0 0 2 1.200l.4 2.700h4l.4-2.700a7 7 0 0 0 2-1.200l2.300 1 2-3.400-2-1.500c.1-.4.1-.8.1-1.200z',
+    eye: 'M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    eyeoff: 'M3 3l18 18M10.500 6.200A9 9 0 0 1 12 6c6.500 0 10 6 10 6a17 17 0 0 1-3 3.700M6.300 7.700A17 17 0 0 0 2 12s3.500 6 10 6a9 9 0 0 0 3.300-.6',
+    up: 'M12 19V5M5 12l7-7 7 7', down: 'M12 5v14M5 12l7 7 7-7', check: 'M5 12.500l4.500 4.500L19 7.500', x: 'M6 6l12 12M18 6 6 18',
+    cloud: 'M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500 4.300 4.300 0 0 1 17.500 18zM12 12v6M9.500 14.500 12 12l2.500 2.500',
+    link: 'M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1'
+  };
+  function icon(name) {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '1.7'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', ICON[name] || ''); s.appendChild(p);
+    return s;
+  }
+  function toast(msg, kind) {
+    const t = h('div', { class: 'toast ' + (kind || '') }, msg);
+    $('#toasts').appendChild(t);
+    setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3600);
+  }
+  /* copies an engine canvas (offscreen) into a visible <canvas> */
+  function paint(el, src) {
+    if (!src) return el;
+    el.width = src.width; el.height = src.height;
+    el.getContext('2d').drawImage(src, 0, 0);
+    return el;
+  }
+  function field(label, control, hint) { return h('label', { class: 'field' }, h('span', null, label), control, hint ? h('small', null, hint) : null); }
+  function seg(options, value, onPick) {
+    const el = h('div', { class: 'seg' });
+    options.forEach((o) => {
+      const v = Array.isArray(o) ? o[0] : o, l = Array.isArray(o) ? o[1] : o;
+      el.appendChild(h('button', { type: 'button', class: v === value ? 'on' : '', onclick: (e) => { [...el.children].forEach((c) => c.classList.remove('on')); e.currentTarget.classList.add('on'); onPick(v); } }, l));
+    });
+    return el;
+  }
+  function chipSet(all, selected, onChange, single) {
+    const el = h('div', { class: 'chips' });
+    all.forEach((name) => {
+      const b = h('button', { type: 'button', class: 'chip' + (selected.indexOf(name) > -1 ? ' on' : '') }, name);
+      b.onclick = () => {
+        const i = selected.indexOf(name);
+        if (single) { selected.length = 0; if (i < 0) selected.push(name); [...el.children].forEach((c) => c.classList.remove('on')); if (i < 0) b.classList.add('on'); }
+        else { if (i > -1) selected.splice(i, 1); else selected.push(name); b.classList.toggle('on'); }
+        onChange && onChange(selected);
+      };
+      el.appendChild(b);
+    });
+    return el;
+  }
+  function modal(build) {
+    const wrap = h('div', { class: 'modal' });
+    const close = () => wrap.remove();
+    const box = h('div', null);
+    wrap.appendChild(box);
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
+    add(box, build(close));
+    document.body.appendChild(wrap);
+    return close;
+  }
+  function download(blob, name) {
+    const a = h('a', { href: URL.createObjectURL(blob), download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  /* files of a dropped folder / a folder input -> Map(relative path -> File) */
+  async function readDrop(dt) {
+    const out = new Map();
+    const walk = (entry, base) => new Promise((res) => {
+      if (entry.isFile) entry.file((f) => { out.set(base + entry.name, f); res(); }, () => res());
+      else if (entry.isDirectory) {
+        const rd = entry.createReader(), all = [];
+        const more = () => rd.readEntries(async (list) => {
+          if (!list.length) { for (const e of all) await walk(e, base + entry.name + '/'); res(); return; }
+          all.push(...list); more();
+        }, () => res());
+        more();
+      } else res();
+    });
+    const entries = [...(dt.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+    for (const e of entries) await walk(e, '');
+    if (!entries.length) [...(dt.files || [])].forEach((f) => out.set(f.name, f));
+    return out;
+  }
+  function fromInput(fileList) {
+    const out = new Map();
+    [...fileList].forEach((f) => out.set(f.webkitRelativePath || f.name, f));
+    return out;
+  }
+  /* strips the folder(s) above manifest.json */
+  function rootAtManifest(map) {
+    let prefix = null;
+    for (const k of map.keys()) if (/(^|\/)manifest\.json$/.test(k) && (prefix === null || k.length < prefix.length + 13)) prefix = k.slice(0, k.length - 13);
+    if (prefix === null) return map;
+    const out = new Map();
+    for (const [k, v] of map) if (k.indexOf(prefix) === 0) out.set(k.slice(prefix.length), v);
+    return out;
+  }
+  const ago = (t) => {
+    const s = (Date.now() - t) / 1000;
+    if (s < 90) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  };
+
+  // ------------------------------------------------------------ shell
+  const TABS = [['home', 'Home'], ['create', 'Create'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
+  function paintNav() {
+    const nav = $('#nav');
+    nav.replaceChildren();
+    TABS.forEach(([id, label]) => nav.appendChild(h('button', { type: 'button', class: S.tab === id ? 'on' : '', onclick: () => go(id) }, icon(id), label)));
+  }
+  function paintConn() {
+    const c = $('#conn');
+    c.className = 'conn ' + (S.online ? 'ok' : 'bad');
+    c.querySelector('b').textContent = S.online ? S.status.shop : (S.authFail ? 'Passcode needed' : 'Local mode');
+    c.querySelector('small').textContent = S.online ? 'Connected to Shopify' : (S.authFail ? 'Open Settings to connect' : 'Server not connected');
+  }
+  function go(tab) {
+    S.tab = tab;
+    if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+    render();
+    window.scrollTo(0, 0);
+  }
+  function render() {
+    paintNav();
+    const main = $('#main');
+    let node;
+    try { node = (views[S.tab] || views.home)(); }
+    catch (e) { console.error(e); node = h('div', { class: 'note bad' }, 'This screen hit an error: ' + e.message); }
+    main.replaceChildren(node);
+  }
+  function page(title, desc, actions) {
+    const el = h('div', null, h('div', { class: 'head' }, h('div', null, h('h1', null, title), desc ? h('p', null, desc) : null), actions ? h('div', { class: 'actions' }, actions) : null));
+    for (let i = 3; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  async function connect() {
+    try {
+      S.status = await G.api.get('/status');
+      S.cloud = await G.api.get('/state');
+      S.online = true; S.authFail = false; S.err = '';
+      ['styles', 'groups', 'colors'].forEach((k) => { if (Array.isArray(S.cloud[k]) && S.cloud[k].length) S.vocab[k] = S.cloud[k]; });
+      const cfg = S.cloud.config;
+      if (cfg && cfg.settings) G.settings.set(Object.assign({}, cfg.settings, { apiBase: G.settings.get().apiBase, passcode: G.settings.get().passcode }));
+    } catch (e) { S.online = false; S.authFail = e.status === 401; S.err = e.message; }
+    paintConn();
+  }
+  async function refreshTemplates() {
+    S.templates = await G.lib.list();
+    const want = localStorage.getItem('grl_pipe_active');
+    const pick = S.templates.filter((t) => t.id === want)[0] || S.templates[0];
+    if (pick && (!S.T || S.T.rec.id !== pick.id)) await useTemplate(pick.id, true);
+    if (!pick) S.T = null;
+  }
+  async function useTemplate(id, quiet) {
+    S.T = await G.lib.open(id);
+    try { localStorage.setItem('grl_pipe_active', id); } catch (e) { }
+    UI.onTemplateChange && UI.onTemplateChange();
+    if (!quiet) render();
+  }
+  async function saveRig() {
+    if (!S.T) return;
+    S.T.rec.rig = S.T.rig;
+    if (S.T.rec.cloud) S.T.rec.cloud.dirty = true;
+    await G.lib.save(S.T.rec);
+  }
+
+  // -------------------------------------------------------------- home
+  views.home = function () {
+    const T = S.T, rig = T && T.rig;
+    const onViews = rig ? rig.views.filter((v) => v.on).length : 0;
+    const slots = rig ? G.slotKeys(rig).length : 0;
+    const mcfg = (S.cloud && S.cloud.models) || null;
+    const mcount = mcfg ? (mcfg.remove || []).length + (mcfg.new || []).length + (mcfg.low || []).length + Object.keys(mcfg.add || {}).reduce((a, k) => a + (mcfg.add[k] || []).length, 0) : 0;
+    const stepBtn = (n, cls, title, desc, tab) => h('button', { type: 'button', class: cls, onclick: () => go(tab) }, h('span', { class: 'n' }, h('i'), 'Step ' + n), h('b', null, title), h('span', { class: 'd' }, desc));
+    const flow = h('div', { class: 'flow' },
+      stepBtn(1, T ? 'done' : 'todo', 'Mockup', T ? T.rec.name + ' · ' + onViews + ' views' : 'Extract your PSD and import it', 'mockups'),
+      stepBtn(2, T ? 'todo' : '', 'Design', 'Drop an artwork, place it on the case', 'create'),
+      stepBtn(3, S.online ? '' : '', 'Publish', S.online ? 'Draft product, images, SKU, print file' : 'Connect the server to publish', S.online ? 'create' : 'settings'),
+      stepBtn(4, mcount ? 'done' : '', 'Storefront', mcount ? mcount + ' model changes live' : 'Phone models and tags on grlhood.in', 'models'));
+    const stat = (n, label) => h('div', { class: 'card stat' }, h('b', null, n), h('span', null, label));
+    const feed = h('div', { class: 'feed' });
+    const items = G.log.list().slice(0, 12);
+    items.forEach((i) => feed.appendChild(h('div', null, h('time', null, ago(i.t)), h('span', null, i.text))));
+    if (!items.length) feed.appendChild(h('div', null, h('span', { class: 'mute' }, 'Nothing yet. Imports, publishes and model changes show up here.')));
+    return page('Pipeline', 'From a Photoshop mockup to a live product, without opening Photoshop again.',
+      h('button', { class: 'btn pri', onclick: () => go(T ? 'create' : 'mockups') }, icon('create'), T ? 'New product' : 'Import a mockup'),
+      h('div', { class: 'stack' },
+        !S.online ? h('div', { class: 'note' }, S.authFail ? 'The server needs your passcode before it will talk to Shopify. Open Settings to enter it.' : 'The pipeline server is not reachable, so this is local mode: mockups, placement and image downloads work, publishing does not.') : null,
+        flow,
+        h('div', { class: 'grid g4' }, stat(S.templates.length, 'Mockups on this device'), stat(onViews, 'Views in the active mockup'), stat(slots, 'Design slots'), stat(mcount, 'Storefront model changes')),
+        h('div', { class: 'card' }, h('h2', null, 'Recent activity'), h('div', { style: { marginTop: '12px' } }, feed))));
+  };
+
+  // ---------------------------------------------------------- settings
+  views.settings = function () {
+    const s = G.settings.get();
+    const inp = (key, type, extra) => h('input', Object.assign({ class: 'in', type: type || 'text', value: s[key] === undefined ? '' : s[key], onchange: (e) => { G.settings.set({ [key]: type === 'number' ? Number(e.target.value) : e.target.value.trim() }); } }, extra));
+    const state = h('span', { class: 'badge ' + (S.online ? 'ok' : 'warn') }, S.online ? 'Connected · ' + S.status.shop : (S.authFail ? 'Wrong passcode' : 'Not connected'));
+    const test = h('button', { class: 'btn', onclick: async () => { test.disabled = true; await connect(); await pushSettings(true); render(); toast(S.online ? 'Connected to ' + S.status.shop : (S.err || 'Not connected'), S.online ? 'ok' : 'bad'); } }, 'Connect');
+    const conn = h('div', { class: 'card stack m' },
+      h('div', { class: 'row between' }, h('h2', null, 'Connection'), state),
+      h('div', { class: 'grid g2' },
+        field('Server address', inp('apiBase', 'text', { placeholder: 'Leave empty to use this site' }), 'Only needed when the pipeline server runs somewhere else, for example your Railway URL.'),
+        field('Passcode', inp('passcode', 'password', { placeholder: 'Pipeline passcode', autocomplete: 'off' }), 'PIPELINE_KEY on the server. Until you set one it is the Factory token.')),
+      h('div', { class: 'row' }, test,
+        S.online ? h('span', { class: 'badge ' + (S.status.dropbox ? 'ok' : '') }, 'Dropbox ' + (S.status.dropbox ? 'ready' : S.status.dropboxLocked ? 'locked' : 'not set up')) : null,
+        S.online ? h('span', { class: 'badge ' + (S.status.nbe ? 'ok' : '') }, 'NBE ' + (S.status.nbe ? 'ready' : 'not set up')) : null),
+      S.online && S.status.defaultPasscode ? h('div', { class: 'note' }, 'The server is still on the default passcode. Set PIPELINE_KEY in the server environment to lock the pipeline. The Dropbox backup step stays off until you do.') : null);
+
+    const defaults = h('div', { class: 'card stack m' },
+      h('h2', null, 'Pipeline defaults'),
+      h('div', { class: 'grid g2' },
+        field('Template product handle', inp('templateHandle'), 'The draft product that every new product is cloned from.'),
+        field('Background layer name', inp('bgLayer'), 'Layers with this name and a Color Overlay become the recolourable background.'),
+        field('Main design slot contains', inp('slotPrimary'), 'Smart object that holds the artwork and becomes the print file.'),
+        field('Second design slot contains', inp('slotSecondary'), 'Smart object for the glass / snap views.'),
+        field('Device colour group', inp('deviceGroup'), 'Group whose folders are the phone colours.'),
+        field('Image width (px)', inp('maxWidth', 'number')),
+        field('Smallest file size (KB)', inp('minKB', 'number')),
+        field('Largest file size (KB)', inp('maxKB', 'number'))),
+      h('div', { class: 'row' }, h('button', { class: 'btn', disabled: !S.online, onclick: async () => { await pushSettings(); toast('Defaults saved for every device', 'ok'); } }, 'Save for every device'),
+        h('span', { class: 'small mute' }, 'Changes apply on this device straight away.')));
+
+    const vocabCard = (key, title, hint) => {
+      const list = S.vocab[key].slice();
+      const chips = h('div', { class: 'chips' });
+      const draw = () => {
+        chips.replaceChildren();
+        list.forEach((n, i) => chips.appendChild(h('span', { class: 'chip' }, n, h('button', { class: 'x', style: { border: 0, background: 'none', padding: 0 }, title: 'Remove', onclick: () => { list.splice(i, 1); draw(); } }, '×'))));
+      };
+      draw();
+      const addIn = h('input', { class: 'in sm', placeholder: 'Add…', style: { maxWidth: '200px' }, onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { list.push(e.target.value.trim()); e.target.value = ''; draw(); } } });
+      const save = h('button', { class: 'btn sm', disabled: !S.online, onclick: async () => {
+        try { await G.api.put('/state/' + key, { value: list }); S.vocab[key] = list.slice(); toast(title + ' saved', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+      } }, 'Save');
+      return h('div', { class: 'card stack s' }, h('div', { class: 'row between' }, h('h2', null, title), h('div', { class: 'row' }, addIn, save)), h('p', { class: 'small mute' }, hint), chips);
+    };
+
+    const tools = h('div', { class: 'card stack m' },
+      h('h2', null, 'Tools'),
+      h('div', { class: 'row' },
+        h('a', { class: 'btn', href: 'extract/grlhood-extract.jsx', download: 'grlhood-extract.jsx' }, icon('down'), 'Photoshop extract script'),
+        h('button', { class: 'btn danger', onclick: async () => {
+          if (!confirm('Remove every mockup stored on this device? Mockups saved to the cloud stay there.')) return;
+          for (const t of await G.lib.list()) await G.lib.remove(t.id);
+          await refreshTemplates(); render(); toast('Local library cleared');
+        } }, 'Clear this device')),
+      h('p', { class: 'small mute' }, 'Run the script in Photoshop: File › Scripts › Browse. It writes a GRL_EXTRACT folder next to the PSD; drop that folder into Mockups.'));
+
+    return page('Settings', 'Connection, pipeline defaults and the lists the storefront filters use.', null,
+      h('div', { class: 'stack' }, conn, defaults,
+        vocabCard('groups', 'Collections', 'Collection names a product can belong to. The storefront collection filter reads this list.'),
+        vocabCard('styles', 'Design styles', 'Shown in Advance Filters on the storefront.'),
+        vocabCard('colors', 'Case colours', 'Added to products as colour tags.'), tools));
+  };
+  async function pushSettings(quiet) {
+    if (!S.online) return;
+    const s = Object.assign({}, G.settings.get());
+    delete s.apiBase; delete s.passcode;
+    try { await G.api.put('/state/config', { value: { v: 1, settings: s, at: Date.now() } }); }
+    catch (e) { if (!quiet) toast(e.message, 'bad'); }
+  }
+
+  // --------------------------------------------------------------- boot
+  UI.boot = async function () {
+    const tab = (location.hash || '').replace('#', '');
+    if (views[tab] || TABS.some((t) => t[0] === tab)) S.tab = tab;
+    paintNav();
+    $('#conn').onclick = () => go('settings');
+    window.addEventListener('hashchange', () => { const t = location.hash.replace('#', ''); if (t && t !== S.tab && TABS.some((x) => x[0] === t)) go(t); });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => e.preventDefault());
+    $('#main').replaceChildren(h('div', { class: 'mute' }, 'Loading…'));
+    try { await refreshTemplates(); } catch (e) { console.error(e); }
+    render();
+    await connect();
+    render();
+  };
+
+  Object.assign(UI, { h, $, add, icon, toast, paint, field, seg, chipSet, modal, download, readDrop, fromInput, rootAtManifest, ago, go, render, page, connect, refreshTemplates, useTemplate, saveRig });
+})();

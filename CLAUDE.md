@@ -118,6 +118,23 @@ npm start            # Production
 - **Railway** (backend): auto-deploys from GitHub, static outgoing IP for RapidShyp whitelist
 - **Vercel** (frontend): auto-deploys from GitHub, set `VITE_API_URL` to Railway URL
 
+## GRLHOOD Pipeline (replaces the Photoshop UXP plugin)
+A website that manages GRLHOOD products without Photoshop being open. Photoshop is only used once per mockup, to run the extract script.
+
+- **Site**: static vanilla JS in `frontend/public/pipeline/` (served at `/pipeline/` by Express and by the Vite build). Tabs: Home, Create, Products, Mockups, Models, Settings. Dark mode, Inter, pink accent `#f3c6d5`.
+  - `js/engine.js` canvas compositor (layers, blend modes, masks, clipping, effects, smart-object placement)
+  - `js/store.js` settings, IndexedDB library, cloud sync, rendering, publish steps
+  - `js/app*.js` the UI, one file per group of tabs
+  - `extract/grlhood-extract.jsx` Photoshop script: writes a `GRL_EXTRACT` folder (manifest.json + layer/mask/smart-object/comp PNGs) next to the PSD
+  - `demo/` a small sample mockup package
+- **Backend**: `src/pipeline_api.js`, mounted from `src/server.js` at `/api/pipeline/*`. Header `x-pipeline-key` = `PIPELINE_KEY`, else `FACTORY_CLOUD_TOKEN`, else the default `grlhood`. Dropbox is refused while the server is on the default.
+- **Publish flow** (same result as the plugin): duplicate product `template-case` as a draft, upload WebP views, next SKU, variant hero images, tags/SEO/metafields, print files, Dropbox, NBE vendor image.
+- **Storage**: mockups live in the browser (IndexedDB) and optionally in Shopify Files; registry in shop metafield `grl_pipeline.registry`, defaults in `grl_pipeline.config`. Raw bytes stored in Shopify Files must start with the marker `GRLBIN1\n`, otherwise Shopify re-encodes them as images.
+- **Print file link**: product metafield `custom.grl_design` (json) points at the saved print files, so model images can be re-rendered later from the Products tab.
+- **Model images**: media alt carries `[grl-model:16-17]`, `[grl-model:17p-18p]`, `[grl-model:duo-1]`, `[grl-model:duo-2]`. The theme only knows these three image groups.
+- **Models tab and the theme**: shop metafield `custom.grl_models` (json; `str` holds comma lists). The live theme reads it in `sections/grl-quick-add.liquid` (`data-p-remove|new|low|untag` on `#gqa-root`, adds appended to `data-add-*`), `snippets/grl-model-bar.liquid`, `assets/grl-quick-add.js` and `snippets/grlhood-model-selector.liquid` (`gPM`). Names match by a brand-free lowercase key.
+- Not built: multi-colour builds, new mockup image groups beyond the three above.
+
 ## GRLHOOD Storefront (grlhood.in Shopify theme) — standing rules from the owner
 These apply to every storefront/theme task. They were given as "remember this from now on".
 

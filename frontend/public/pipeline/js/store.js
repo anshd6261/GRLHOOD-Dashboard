@@ -1,0 +1,599 @@
+/* GRLHOOD Pipeline — data layer
+   Local library (IndexedDB), the API client, cloud storage on Shopify Files,
+   mockup rigging (slots, views, device colours) and the publish pipeline. */
+(function (root) {
+  'use strict';
+  const E = root.GRLEngine;
+  const G = (root.GRL = root.GRL || {});
+
+  // ------------------------------------------------------------ helpers
+  const uid = (p) => (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const safe = (s) => String(s).replace(/[^\w\-]+/g, '_').slice(0, 70);
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+  const CASES = ['Double Armoured', 'Glass Case', 'Slim Snap Case', 'MagSafe Armoured'];
+  /* store order: Double Armoured views, then Glass, Slim Snap, MagSafe */
+  function caseRank(name) {
+    const n = String(name).toLowerCase();
+    if (n.includes('magsafe')) return 3;
+    if (n.includes('glass')) return 1;
+    if (n.includes('slim') || n.includes('snap')) return 2;
+    if (n.includes('armour') || n.includes('armor')) return 0;
+    return 8;
+  }
+  function caseOf(name) { const r = caseRank(name); return r === 8 ? 'Other' : CASES[r]; }
+  function viewNum(name) { const m = String(name).match(/\d+/); return m ? +m[0] : 0; }
+
+  // ----------------------------------------------------------- settings
+  const DEFAULTS = {
+    apiBase: '', passcode: '',
+    templateHandle: 'template-case',
+    slotPrimary: 'armoured design', slotSecondary: 'glass design',
+    deviceGroup: 'device', bgLayer: 'BACKGROUND COLOR ELEMENT LINKED',
+    maxWidth: 1080, minKB: 100, maxKB: 120, printQuality: 1
+  };
+  const settings = {
+    get() { try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('grl_pipe_settings') || '{}')); } catch (e) { return Object.assign({}, DEFAULTS); } },
+    set(patch) { const s = Object.assign(this.get(), patch); try { localStorage.setItem('grl_pipe_settings', JSON.stringify(s)); } catch (e) { } return s; }
+  };
+  const log = {
+    list() { try { return JSON.parse(localStorage.getItem('grl_pipe_log') || '[]'); } catch (e) { return []; } },
+    add(kind, text) {
+      const l = this.list(); l.unshift({ t: Date.now(), kind, text });
+      try { localStorage.setItem('grl_pipe_log', JSON.stringify(l.slice(0, 60))); } catch (e) { }
+    }
+  };
+
+  // ---------------------------------------------------------- IndexedDB
+  let dbp = null;
+  function db() {
+    if (dbp) return dbp;
+    dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('grl-pipeline', 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains('templates')) d.createObjectStore('templates', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('images')) d.createObjectStore('images');
+        if (!d.objectStoreNames.contains('drafts')) d.createObjectStore('drafts', { keyPath: 'id' });
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    return dbp;
+  }
+  async function tx(store, mode, fn) {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode), s = t.objectStore(store);
+      let out;
+      const rq = fn(s);
+      if (rq && 'onsuccess' in rq) rq.onsuccess = () => { out = rq.result; };
+      t.oncomplete = () => res(out);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  }
+  const idb = {
+    get: (s, k) => tx(s, 'readonly', (o) => o.get(k)),
+    all: (s) => tx(s, 'readonly', (o) => o.getAll()),
+    put: (s, v, k) => tx(s, 'readwrite', (o) => (k === undefined ? o.put(v) : o.put(v, k))),
+    del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)),
+    async delPrefix(s, prefix) {
+      const d = await db();
+      return new Promise((res, rej) => {
+        const t = d.transaction(s, 'readwrite');
+        t.objectStore(s).delete(IDBKeyRange.bound(prefix, prefix + '￿'));
+        t.oncomplete = () => res(); t.onerror = () => rej(t.error);
+      });
+    }
+  };
+
+  // ---------------------------------------------------------------- API
+  const api = {
+    base() { return (settings.get().apiBase || '').replace(/\/+$/, ''); },
+    async call(method, path, body) {
+      const s = settings.get();
+      let r;
+      try {
+        r = await fetch(this.base() + '/api/pipeline' + path, {
+          method,
+          headers: Object.assign({ 'x-pipeline-key': s.passcode || '' }, body ? { 'Content-Type': 'application/json' } : {}),
+          body: body ? JSON.stringify(body) : undefined
+        });
+      } catch (e) { const err = new Error('Cannot reach the pipeline server'); err.offline = true; throw err; }
+      let j = null;
+      try { j = await r.json(); } catch (e) { j = null; }
+      if (!r.ok || !j || j.ok === false) {
+        const err = new Error((j && j.error) || ('Server answered ' + r.status));
+        err.status = r.status; err.offline = r.status === 404 || !j;
+        throw err;
+      }
+      return j;
+    },
+    get(p) { return this.call('GET', p); },
+    post(p, b) { return this.call('POST', p, b || {}); },
+    put(p, b) { return this.call('PUT', p, b || {}); },
+    /* uploads blobs straight to Shopify's staged storage; returns their resource URLs */
+    async stage(files, resource, onProgress) {
+      const j = await this.post('/staged', {
+        files: files.map((f) => ({ filename: f.name, mimeType: f.blob.type || 'application/octet-stream', fileSize: f.blob.size, resource: resource || 'FILE' }))
+      });
+      const urls = new Array(files.length);
+      let done = 0, next = 0;
+      const worker = async () => {
+        for (;;) {
+          const i = next++;
+          if (i >= files.length) return;
+          const t = j.targets[i], form = new FormData();
+          t.parameters.forEach((p) => form.append(p.name, p.value));
+          form.append('file', files[i].blob, files[i].name);
+          const up = await fetch(t.url, { method: 'POST', body: form });
+          if (!up.ok && up.status !== 201) throw new Error('Upload of ' + files[i].name + ' failed (' + up.status + ')');
+          urls[i] = t.resourceUrl;
+          done++;
+          if (onProgress) onProgress(done, files.length);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      return urls;
+    },
+    /* stage + register as Shopify Files; returns [{id,url}] */
+    async saveFiles(files, onProgress) {
+      const urls = await this.stage(files, 'FILE', onProgress);
+      const j = await this.post('/files', { files: files.map((f, i) => ({ resourceUrl: urls[i], filename: f.name, contentType: 'FILE' })) });
+      const bad = j.files.filter((f) => f.status !== 'READY' || !f.url);
+      if (bad.length) throw new Error('Shopify did not finish processing ' + bad.length + ' file(s)');
+      return j.files;
+    }
+  };
+
+  // -------------------------------------------------------- mockup rig
+  /* works out slots, views, device colours and background layers from a manifest */
+  function autoRig(manifest, old) {
+    const s = settings.get();
+    const rig = { v: 1, slots: {}, views: [], device: { groups: [], colors: [], selected: '' }, bg: { layers: [], color: '' }, fidelity: {} };
+    const so = manifest.smartObjects || {};
+    let primaryTaken = false;
+    for (const uid_ in so) {
+      const e = so[uid_], n = norm(e.name);
+      let role = 'static';
+      if (n.includes(norm(s.slotSecondary))) role = 'secondary';
+      else if (n.includes(norm(s.slotPrimary)) && !primaryTaken) { role = 'primary'; primaryTaken = true; }
+      else if (n.includes('design')) { role = primaryTaken ? 'secondary' : 'primary'; primaryTaken = true; }
+      rig.slots[e.key] = { role, label: e.name };
+    }
+    const byId = new Map(manifest.layers.map((l) => [l.id, l]));
+    for (const l of manifest.layers) {
+      if (l.kind === 'group' && new RegExp('^' + s.deviceGroup + '( colou?rs?)?$', 'i').test(String(l.name).trim())) {
+        rig.device.groups.push(l.id);
+        for (const c of l.children || []) {
+          const ch = byId.get(c);
+          if (ch && ch.kind === 'group' && rig.device.colors.indexOf(ch.name) < 0) rig.device.colors.push(ch.name);
+          if (ch && ch.kind === 'group' && ch.visible && !rig.device.selected) rig.device.selected = ch.name;
+        }
+      }
+      if (norm(l.name) === norm(s.bgLayer) && l.raw && E.solidFillOf(l)) {
+        rig.bg.layers.push(l.id);
+        if (!rig.bg.color) rig.bg.color = E.solidFillOf(l).color;
+      }
+    }
+    const comps = manifest.comps || [];
+    comps.forEach((c, i) => {
+      rig.views.push({
+        id: 'c' + i, name: c.name, case: caseOf(c.name), num: viewNum(c.name), on: true, kind: 'main', group: '',
+        vis: c.vis || {}, moved: c.moved || {}, look: c.look || {}, ref: c.ref || '', source: 'comp'
+      });
+    });
+    if (!comps.length) {
+      const vis = {}; manifest.layers.forEach((l) => { vis[l.id] = l.visible ? 1 : 0; });
+      rig.views.push({ id: 'base', name: 'Document', case: 'Other', num: 1, on: true, kind: 'main', group: '', vis, moved: {}, look: {}, ref: (manifest.base && manifest.base.ref) || '', source: 'base' });
+    }
+    detectModelViews(manifest, rig).forEach((v) => rig.views.push(v));
+    if (old) {
+      /* keep what the user set up when a mockup is re-imported */
+      for (const k in rig.slots) if (old.slots && old.slots[k]) rig.slots[k].role = old.slots[k].role;
+      const prev = new Map((old.views || []).map((v) => [v.name, v]));
+      rig.views.forEach((v) => { const p = prev.get(v.name); if (p) { v.on = p.on; v.kind = p.kind; v.group = p.group; v.case = p.case; } });
+      const live = new Set(manifest.layers.map((l) => String(l.id)));
+      (old.views || []).filter((v) => v.source === 'custom').forEach((v) => {
+        /* a custom view only survives a re-import for the layers that still exist */
+        const vis = {}; for (const k in v.vis) if (live.has(String(k))) vis[k] = v.vis[k];
+        manifest.layers.forEach((l) => { if (vis[l.id] === undefined) vis[l.id] = l.visible ? 1 : 0; });
+        rig.views.push(Object.assign({}, v, { vis }));
+      });
+      if (old.device && old.device.selected) rig.device.selected = old.device.selected;
+    }
+    return rig;
+  }
+  /* Model views that used to be staged by hand in Photoshop: inside the top-level
+     "Armoured" group, the groups "iPhone 16 / 17", "iPhone 17 Pro / 18 Pro" and "Duo"
+     (View 1 / View 2). Each becomes a ready-made view tagged with its storefront key. */
+  function detectModelViews(manifest, rig) {
+    const byId = new Map(manifest.layers.map((l) => [l.id, l]));
+    const kids = (l) => (l.children || []).map((c) => byId.get(c)).filter(Boolean);
+    const roots = (manifest.root || []).map((i) => byId.get(i)).filter(Boolean);
+    const arm = roots.filter((l) => l.kind === 'group' && /armou?r/.test(norm(l.name)) && !norm(l.name).includes('magsafe'))[0];
+    if (!arm) return [];
+    const ak = kids(arm);
+    const grp = (test) => ak.filter((l) => l.kind === 'group' && test(norm(l.name)))[0];
+    const m1617 = grp((n) => n.includes('16') && n.includes('17'));
+    const m1718 = grp((n) => n.includes('17') && n.includes('18'));
+    const mDuo = grp((n) => n.includes('duo'));
+    if (!m1617 && !m1718 && !mDuo) return [];
+    const light = grp((n) => n === 'lighting');
+    const bgCopy = ak.filter((l) => norm(l.name).includes('group 23'))[0];
+    const bg = new Set(rig.bg.layers);
+    const all = (l, vis) => { kids(l).forEach((c) => { vis[c.id] = 1; all(c, vis); }); };
+    const stage = (model) => {
+      const vis = {};
+      manifest.layers.forEach((l) => { vis[l.id] = l.visible ? 1 : 0; });
+      roots.forEach((l) => { vis[l.id] = l.id === arm.id || bg.has(l.id) ? 1 : 0; });
+      ak.forEach((l) => { vis[l.id] = (light && l.id === light.id) || (bgCopy && l.id === bgCopy.id) || l.id === model.id ? 1 : 0; });
+      if (light) kids(light).forEach((c) => { vis[c.id] = 1; });
+      return vis;
+    };
+    const out = [];
+    const push = (key, name, vis) => out.push({
+      id: 'model-' + key, name, case: 'Double Armoured', num: out.length + 1, on: true, kind: 'model', group: key,
+      vis, moved: {}, look: {}, ref: '', source: 'auto'
+    });
+    if (m1617) { const vis = stage(m1617); kids(m1617).forEach((c) => { vis[c.id] = 1; }); push('16-17', m1617.name, vis); }
+    if (m1718) {
+      const vis = stage(m1718);
+      kids(m1718).forEach((c) => { vis[c.id] = 1; });
+      /* neutral base image: camera shadow + the silver panel */
+      const cam = kids(m1718).filter((l) => l.kind === 'group' && norm(l.name).includes('camera'))[0];
+      if (cam) kids(cam).forEach((c) => { const n = norm(c.name); vis[c.id] = n.includes('shadow') || n.includes('silver') ? 1 : 0; });
+      push('17p-18p', m1718.name, vis);
+    }
+    if (mDuo) {
+      const dk = kids(mDuo).filter((l) => l.kind === 'group');
+      const v1 = dk.filter((k) => norm(k.name).includes('view 1') || /\b1\b/.test(norm(k.name)))[0] || dk[0];
+      const v2 = dk.filter((k) => k !== v1 && (norm(k.name).includes('view 2') || /\b2\b/.test(norm(k.name))))[0] || dk.filter((k) => k !== v1)[0];
+      [v1, v2].forEach((v, i) => {
+        if (!v) return;
+        const vis = stage(mDuo);
+        kids(mDuo).forEach((c) => { vis[c.id] = c.id === v.id ? 1 : 0; });
+        all(v, vis);
+        push('duo-' + (i + 1), mDuo.name + ' ' + v.name, vis);
+      });
+    }
+    return out;
+  }
+  function sortedViews(rig, onlyOn) {
+    return rig.views.filter((v) => !onlyOn || v.on).slice().sort((a, b) =>
+      (a.kind === 'model') - (b.kind === 'model') || caseRank(a.case) - caseRank(b.case) || a.num - b.num);
+  }
+  /* engine state for one view */
+  function viewState(T, view, opt) {
+    const o = opt || {}, rig = T.rig, tpl = T.tpl;
+    const vis = Object.assign({}, view.vis);
+    const dev = o.device || rig.device.selected;
+    if (dev) {
+      for (const gidd of rig.device.groups) {
+        const g = tpl.layer(gidd);
+        const kids = (g.children || []).map((c) => tpl.layer(c)).filter((c) => c && c.kind === 'group');
+        if (kids.some((k) => k.name === dev)) kids.forEach((k) => { vis[k.id] = k.name === dev ? 1 : 0; });
+      }
+    }
+    const colors = {};
+    if (o.bg) rig.bg.layers.forEach((id) => { colors[id] = o.bg; });
+    return { vis, moved: view.moved || {}, look: view.look || {}, slots: o.slots || {}, colors, cache: o.cache || null };
+  }
+  /* slot canvases showing the mockup's own placeholder art */
+  function placeholderSlots(T) {
+    const out = {};
+    for (const k in T.rig.slots) {
+      if (T.rig.slots[k].role === 'static') continue;
+      const e = T.tpl.soByKey[k], im = e && T.tpl.img(e.img);
+      if (im) out[k] = im;
+    }
+    return out;
+  }
+  function slotKeys(rig, role) { return Object.keys(rig.slots).filter((k) => (role ? rig.slots[k].role === role : rig.slots[k].role !== 'static')); }
+
+  // ------------------------------------------------------------ library
+  const lib = {
+    async list() { return (await idb.all('templates')).sort((a, b) => b.updatedAt - a.updatedAt); },
+    async save(rec) { rec.updatedAt = Date.now(); await idb.put('templates', rec); return rec; },
+    async remove(id) { await idb.del('templates', id); await idb.delPrefix('images', id + '/'); },
+    /* files: Map(relativePath -> Blob); must contain manifest.json */
+    async importPackage(files, onProgress) {
+      const mf = files.get('manifest.json');
+      if (!mf) throw new Error('manifest.json not found. Drop the whole GRL_EXTRACT folder.');
+      let manifest;
+      try { manifest = JSON.parse(await mf.text()); } catch (e) { throw new Error('manifest.json is not valid JSON'); }
+      if (manifest.format !== 'grl-extract') throw new Error('This is not a GRLHOOD Extract package');
+      const probe = new E.Template(manifest, new Map());
+      const paths = probe.paths();
+      const missing = paths.filter((p) => !files.has(p));
+      const name = String(manifest.doc.name || 'Mockup').replace(/\.[^.]+$/, '');
+      const existing = (await idb.all('templates')).filter((t) => t.name === name)[0];
+      const id = existing ? existing.id : uid('m');
+      if (existing) await idb.delPrefix('images', id + '/');
+      let n = 0;
+      for (const p of paths) {
+        if (files.has(p)) await idb.put('images', files.get(p), id + '/' + p);
+        if (onProgress) onProgress(++n, paths.length);
+      }
+      const rec = {
+        id, name, manifest, rig: autoRig(manifest, existing && existing.rig), createdAt: existing ? existing.createdAt : Date.now(),
+        missing, cloud: existing ? Object.assign({}, existing.cloud, { dirty: true }) : null
+      };
+      await this.save(rec);
+      log.add('mockup', (existing ? 'Re-imported mockup "' : 'Imported mockup "') + name + '" (' + manifest.layers.length + ' layers, ' + rec.rig.views.length + ' views)');
+      return rec;
+    },
+    async importDemo(onProgress) {
+      const base = 'demo/';
+      const manifest = await (await fetch(base + 'manifest.json')).json();
+      const files = new Map([['manifest.json', new Blob([JSON.stringify(manifest)], { type: 'application/json' })]]);
+      const paths = new E.Template(manifest, new Map()).paths();
+      let n = 0;
+      for (const p of paths) {
+        files.set(p, await (await fetch(base + p)).blob());
+        if (onProgress) onProgress(++n, paths.length * 2);
+      }
+      return this.importPackage(files, (a, b) => onProgress && onProgress(paths.length + a, paths.length * 2));
+    },
+    /* loads a mockup for rendering: { rec, rig, tpl } */
+    async open(id, opts) {
+      const rec = await idb.get('templates', id);
+      if (!rec) throw new Error('Mockup not found');
+      const tpl = new E.Template(rec.manifest, new Map());
+      const paths = tpl.paths(opts);
+      await Promise.all(paths.map(async (p) => {
+        const b = await idb.get('images', id + '/' + p);
+        if (b) { try { tpl.images.set(p, await createImageBitmap(b)); } catch (e) { } }
+      }));
+      return { rec, rig: rec.rig, tpl };
+    },
+    async thumb(T, view, width) {
+      const scale = (width || 300) / T.tpl.W;
+      const c = E.render(T.tpl, viewState(T, view, { slots: placeholderSlots(T) }), { scale });
+      return c;
+    }
+  };
+
+  // ------------------------------------------------------- cloud storage
+  /* A mockup in the cloud = one JSON (manifest + rig + index) and binary packs
+     (all its images back to back), kept in Shopify Files. */
+  const PACK_LIMIT = 15 * 1024 * 1024;
+  /* Shopify looks at the first bytes of an upload: a file that starts like a PNG or JPEG
+     is turned into an image and re-encoded. Everything stored as raw bytes therefore
+     starts with this 8-byte marker, which is taken off again after download. */
+  const BIN_MAGIC = 'GRLBIN1\n';
+  const wrapBin = (parts) => new Blob([BIN_MAGIC].concat(parts), { type: 'application/octet-stream' });
+  function unwrapBin(buf) {
+    if (buf.byteLength < 8) return buf;
+    const head = String.fromCharCode.apply(null, new Uint8Array(buf, 0, 8));
+    return head === BIN_MAGIC ? buf.slice(8) : buf;
+  }
+  const cloud = {
+    async registry() { const s = await api.get('/state'); return (s.registry && s.registry.templates) || []; },
+    async push(id, onStep) {
+      const rec = await idb.get('templates', id);
+      const tpl = new E.Template(rec.manifest, new Map());
+      const paths = tpl.paths();
+      const index = {}, packs = [[]];
+      let size = 0;
+      onStep && onStep('Packing ' + paths.length + ' images');
+      for (const p of paths) {
+        const b = await idb.get('images', id + '/' + p);
+        if (!b) continue;
+        if (size + b.size > PACK_LIMIT && packs[packs.length - 1].length) { packs.push([]); size = 0; }
+        index[p] = [packs.length - 1, size, b.size, b.type || 'image/png'];
+        packs[packs.length - 1].push(b); size += b.size;
+      }
+      const stamp = Date.now().toString(36);
+      const files = packs.map((parts, i) => ({ name: 'grlpipe_' + id + '_' + stamp + '_' + i + '.bin', blob: wrapBin(parts) }));
+      onStep && onStep('Uploading ' + files.length + ' pack(s), ' + (files.reduce((a, f) => a + f.blob.size, 0) / 1048576).toFixed(1) + ' MB');
+      const saved = await api.saveFiles(files, (a, b) => onStep && onStep('Uploading pack ' + a + ' of ' + b));
+      const doc = { format: 'grl-cloud-mockup', v: 1, id, name: rec.name, manifest: rec.manifest, rig: rec.rig, index, packs: saved.map((f) => f.url) };
+      const man = await api.saveFiles([{ name: 'grlpipe_' + id + '_' + stamp + '.json', blob: new Blob([JSON.stringify(doc)], { type: 'application/json' }) }]);
+      onStep && onStep('Updating the registry');
+      const state = await api.get('/state');
+      const reg = state.registry && state.registry.templates ? state.registry : { templates: [] };
+      const old = reg.templates.filter((t) => t.id === id)[0];
+      reg.templates = reg.templates.filter((t) => t.id !== id);
+      reg.templates.push({ id, name: rec.name, url: man[0].url, fileIds: saved.map((f) => f.id).concat([man[0].id]), views: rec.rig.views.length, updatedAt: Date.now() });
+      await api.put('/state/registry', { value: reg });
+      if (old && old.fileIds && old.fileIds.length) { try { await api.post('/files/delete', { ids: old.fileIds }); } catch (e) { } }
+      rec.cloud = { url: man[0].url, at: Date.now(), dirty: false };
+      await lib.save(rec);
+      log.add('cloud', 'Saved mockup "' + rec.name + '" to the cloud');
+      return rec;
+    },
+    async pull(entry, onStep) {
+      onStep && onStep('Downloading ' + entry.name);
+      const doc = await (await fetch(entry.url)).json();
+      const bufs = [];
+      for (let i = 0; i < doc.packs.length; i++) {
+        onStep && onStep('Downloading pack ' + (i + 1) + ' of ' + doc.packs.length);
+        const r = await fetch(doc.packs[i]);
+        if (!r.ok) throw new Error('Pack ' + (i + 1) + ' could not be downloaded (' + r.status + ')');
+        bufs.push(unwrapBin(await r.arrayBuffer()));
+      }
+      for (const p in doc.index) {
+        const [k, off, len] = doc.index[p];
+        if (!bufs[k] || off + len > bufs[k].byteLength) throw new Error('The cloud copy of "' + entry.name + '" is incomplete. Save it to the cloud again from a device that has it.');
+      }
+      await idb.delPrefix('images', doc.id + '/');
+      for (const p in doc.index) {
+        const [k, off, len, type] = doc.index[p];
+        await idb.put('images', new Blob([bufs[k].slice(off, off + len)], { type }), doc.id + '/' + p);
+      }
+      const rec = { id: doc.id, name: doc.name, manifest: doc.manifest, rig: doc.rig, createdAt: Date.now(), missing: [], cloud: { url: entry.url, at: entry.updatedAt, dirty: false } };
+      await lib.save(rec);
+      log.add('cloud', 'Downloaded mockup "' + doc.name + '" from the cloud');
+      return rec;
+    },
+    async remove(id) {
+      const state = await api.get('/state');
+      const reg = state.registry && state.registry.templates ? state.registry : { templates: [] };
+      const old = reg.templates.filter((t) => t.id === id)[0];
+      if (!old) return;
+      reg.templates = reg.templates.filter((t) => t.id !== id);
+      await api.put('/state/registry', { value: reg });
+      if (old.fileIds && old.fileIds.length) { try { await api.post('/files/delete', { ids: old.fileIds }); } catch (e) { } }
+    }
+  };
+
+  // -------------------------------------------------------------- render
+  /* draft: { title, art (ImageBitmap), place: { slotKey: {...} }, bg, device, viewIds } */
+  function slotCanvases(T, draft, k) {
+    const out = {};
+    for (const key of slotKeys(T.rig)) {
+      const size = T.tpl.slotSize(key);
+      if (!size) continue;
+      const c = E.makeSlotCanvas(size, draft.art, draft.place[key] || {}, k || 1);
+      c._v = draft.rev || 0;
+      out[key] = c;
+    }
+    return out;
+  }
+  function fileBase(title, view, i) {
+    if (view.kind === 'model') return safe(title) + '__9' + pad2(i + 1) + '__MODEL_' + safe(view.group || view.name).toUpperCase().replace(/-/g, '_');
+    return safe(title) + '__' + caseRank(view.case) + pad2(view.num) + '__' + safe(view.name);
+  }
+  function altFor(title, view) {
+    return view.kind === 'model' && view.group ? title + ' [grl-model:' + view.group + ']' : title + ' ' + view.name;
+  }
+  async function renderViews(T, draft, views, onProgress) {
+    const s = settings.get(), slots = slotCanvases(T, draft, 1), cache = new Map(), out = [];
+    let mi = 0;
+    for (let i = 0; i < views.length; i++) {
+      const v = views[i];
+      const canvas = E.render(T.tpl, viewState(T, v, { slots, bg: draft.bg, device: draft.device, cache }), { scale: 1 });
+      const enc = await E.encodeForStore(canvas, { maxWidth: s.maxWidth, minKB: s.minKB, maxKB: s.maxKB });
+      const ext = enc.type === 'image/webp' ? '.webp' : '.jpg';
+      out.push({ view: v, blob: enc.blob, type: enc.type, name: fileBase(draft.title, v, v.kind === 'model' ? mi++ : i) + ext, alt: altFor(draft.title, v), width: enc.width, height: enc.height, quality: enc.quality });
+      if (onProgress) onProgress(i + 1, views.length);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    return out;
+  }
+  /* the print file: the primary slot at its native resolution */
+  async function printFiles(T, draft) {
+    const key = slotKeys(T.rig, 'primary')[0] || slotKeys(T.rig)[0];
+    if (!key) throw new Error('This mockup has no design slot');
+    const size = T.tpl.slotSize(key);
+    const c = E.makeSlotCanvas(size, draft.art, draft.place[key] || {}, 1);
+    const png = await E.toBlob(c, 'image/png');
+    const flat = E.mk(c.width, c.height), fx = E.ctxOf(flat);
+    fx.fillStyle = '#ffffff'; fx.fillRect(0, 0, flat.width, flat.height); fx.drawImage(c, 0, 0);
+    const jpg = await E.jpegWithDpi(await E.toBlob(flat, 'image/jpeg', settings.get().printQuality || 1), Math.round(size.res || 300));
+    return { key, png, jpg, width: c.width, height: c.height, res: size.res || 300 };
+  }
+
+  // ------------------------------------------------------------- publish
+  const STEPS = [
+    ['render', 'Render the views'], ['product', 'Create the draft product'], ['images', 'Upload the images'],
+    ['sku', 'Assign the SKU'], ['heroes', 'Set the image of each case type'], ['print', 'Make the print files'],
+    ['details', 'Tags, filters and SEO'], ['dropbox', 'Save to Dropbox'], ['nbe', 'Send the print file to NBE']
+  ];
+  async function publish(T, draft, views, status, on) {
+    const res = { images: [], sku: '', productId: '', admin: '', warnings: [] };
+    const step = async (id, fn) => {
+      on(id, 'run', '');
+      try { const msg = await fn(); on(id, msg && msg.skip ? 'skip' : 'done', msg ? msg.text || msg : ''); }
+      catch (e) { on(id, 'fail', e.message); throw Object.assign(e, { step: id }); }
+    };
+    const soft = async (id, fn) => {
+      on(id, 'run', '');
+      try { const msg = await fn(); on(id, msg && msg.skip ? 'skip' : 'done', msg ? msg.text || msg : ''); }
+      catch (e) { on(id, 'fail', e.message); res.warnings.push(id + ': ' + e.message); }
+    };
+    await step('render', async () => {
+      res.images = await renderViews(T, draft, views, (a, b) => on('render', 'run', a + ' of ' + b));
+      return res.images.length + ' images, ' + Math.round(res.images.reduce((a, i) => a + i.blob.size, 0) / 1024) + ' KB';
+    });
+    await step('product', async () => {
+      const j = await api.post('/product/create', { title: draft.title, templateHandle: settings.get().templateHandle });
+      res.productId = j.productId; res.admin = j.admin; res.variants = j.variants;
+      return 'Draft created';
+    });
+    await step('images', async () => {
+      const urls = await api.stage(res.images.map((i) => ({ name: i.name, blob: i.blob })), 'IMAGE', (a, b) => on('images', 'run', a + ' of ' + b));
+      const j = await api.post('/product/media', { productId: res.productId, media: res.images.map((im, i) => ({ resourceUrl: urls[i], alt: im.alt })) });
+      res.images.forEach((im, i) => { im.mediaId = j.mediaIds[i]; });
+      return j.mediaIds.length + ' images attached';
+    });
+    await step('sku', async () => {
+      const j = await api.post('/product/sku', { productId: res.productId });
+      res.sku = j.sku;
+      return 'SKU ' + j.sku + ' on ' + j.variants.length + ' variants';
+    });
+    await soft('heroes', async () => {
+      const j = await api.post('/product/heroes', { productId: res.productId, views: res.images.filter((i) => i.view.kind !== 'model').map((i) => ({ name: i.view.case + ' ' + i.view.name, mediaId: i.mediaId })) });
+      if (!j.mediaReady) res.warnings.push('Shopify was still processing some images');
+      return j.heroes + ' case types got their image';
+    });
+    let pf = null, design = null;
+    await soft('print', async () => {
+      pf = await printFiles(T, draft);
+      const base = 'GRL_' + res.sku + '_' + safe(draft.title);
+      const saved = await api.saveFiles([
+        { name: base + '__FLAT.png.bin', blob: wrapBin([pf.png]) },
+        { name: base + '__PRINT.jpg.bin', blob: wrapBin([pf.jpg]) }]);
+      design = {
+        v: 1, sku: res.sku, mockup: { id: T.rec.id, name: T.rec.name }, slot: pf.key, size: [pf.width, pf.height], res: pf.res,
+        flat: saved[0].url, print: saved[1].url, fileIds: saved.map((f) => f.id),
+        place: draft.place, bg: draft.bg || '', device: draft.device || '', at: new Date().toISOString()
+      };
+      return pf.width + ' x ' + pf.height + ' px, PNG ' + (pf.png.size / 1048576).toFixed(1) + ' MB, JPG ' + (pf.jpg.size / 1048576).toFixed(1) + ' MB';
+    });
+    await step('details', async () => {
+      const j = await api.post('/product/details', { productId: res.productId, title: draft.title, sku: res.sku, colors: draft.colors || [], styles: draft.styles || [], groups: draft.groups || [], design });
+      res.seoTitle = j.seoTitle;
+      const want = (draft.colors || []).slice().sort().join(','), got = (j.tags || []).slice().sort().join(',');
+      if (want !== got) res.warnings.push('Colour tags differ: wanted [' + want + '], store has [' + got + ']');
+      return 'Tags [' + (j.tags || []).join(', ') + '], style [' + j.styles.join(', ') + '], collection [' + j.groups.join(', ') + ']';
+    });
+    await soft('dropbox', async () => {
+      if (!status || !status.dropbox) return { skip: true, text: status && status.dropboxLocked ? 'Dropbox stays off until PIPELINE_KEY is set on the server' : 'Dropbox is not set up on the server' };
+      const tok = (await api.post('/dropbox/token')).token;
+      const folder = '/PRODUCTS/' + MONTHS[new Date().getMonth()] + '/' + safe(draft.title).toUpperCase();
+      const files = res.images.map((i) => ({ name: i.name, blob: i.blob }));
+      if (pf) files.push({ name: safe(draft.title) + ' ' + res.sku + '.png', blob: pf.png }, { name: safe(draft.title) + ' ' + res.sku + '_PRINT.jpg', blob: pf.jpg });
+      let n = 0;
+      for (const f of files) {
+        const r = await fetch('https://content.dropboxapi.com/2/files/upload', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: folder + '/' + f.name, mode: 'overwrite', mute: true }) },
+          body: f.blob
+        });
+        if (!r.ok) throw new Error('Dropbox answered ' + r.status + ' for ' + f.name);
+        on('dropbox', 'run', ++n + ' of ' + files.length);
+      }
+      return files.length + ' files in ' + folder;
+    });
+    await soft('nbe', async () => {
+      if (!status || !status.nbe) return { skip: true, text: 'NBE is not set up on the server' };
+      if (!design) throw new Error('No print file to send');
+      await api.post('/nbe/vendor-image', { url: design.print, sku: res.sku, filename: safe(draft.title) + '_' + res.sku + '.jpg' });
+      return 'Vendor image "' + res.sku + '" uploaded';
+    });
+    log.add('publish', 'Published "' + draft.title + '" as draft, SKU ' + res.sku + ' (' + res.images.length + ' images)');
+    return res;
+  }
+
+  /* adds model-specific images to a product that already exists */
+  async function addModelImages(T, product, art, views, on) {
+    const draft = { title: product.title, art, place: {}, bg: (product.design && product.design.bg) || '', device: (product.design && product.design.device) || '', rev: Math.random() };
+    slotKeys(T.rig).forEach((k) => { draft.place[k] = { fit: 'contain', scale: 1 }; });
+    on('Rendering ' + views.length + ' views');
+    const images = await renderViews(T, draft, views);
+    on('Uploading');
+    const urls = await api.stage(images.map((i) => ({ name: i.name, blob: i.blob })), 'IMAGE');
+    const j = await api.post('/product/media', { productId: product.id, media: images.map((im, i) => ({ resourceUrl: urls[i], alt: im.alt })) });
+    log.add('models', 'Added ' + j.mediaIds.length + ' model images to "' + product.title + '"');
+    return j.mediaIds.length;
+  }
+
+  Object.assign(G, {
+    uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, cloud, STEPS,
+    autoRig, detectModelViews, sortedViews, viewState, placeholderSlots, slotKeys, slotCanvases, renderViews, printFiles, publish, addModelImages, fileBase, altFor
+  });
+})(window);

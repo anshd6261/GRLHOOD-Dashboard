@@ -22,6 +22,17 @@
             "dest": "/src/server.js"
         },
         {
+            "src": "/pipeline",
+            "status": 308,
+            "headers": {
+                "Location": "/pipeline/"
+            }
+        },
+        {
+            "src": "/pipeline/",
+            "dest": "/frontend/pipeline/index.html"
+        },
+        {
             "src": "/(.*)",
             "dest": "/frontend/$1"
         }
