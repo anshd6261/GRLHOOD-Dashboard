@@ -442,7 +442,170 @@
     return q;
   }
 
+  // ------------------------------------------------------- adjustments
+  /* Every value is 0 when untouched. Ranges are -1..1 unless noted. */
+  const ADJ = {
+    exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
+    saturation: 0, vibrance: 0, hue: 0, temp: 0, tint: 0,
+    fade: 0, clarity: 0, sharpen: 0, blur: 0, grain: 0, bw: 0, invert: 0
+  };
+  const ADJ_KEYS = Object.keys(ADJ);
+  function adjOn(a) {
+    if (!a) return false;
+    for (let i = 0; i < ADJ_KEYS.length; i++) if (Math.abs(+a[ADJ_KEYS[i]] || 0) > 0.002) return true;
+    return false;
+  }
+  function toCanvas(src) {
+    if (src && typeof src.getContext === 'function') return src;
+    const c = mk(src.width, src.height); ctxOf(c).drawImage(src, 0, 0); return c;
+  }
+  /* blurred copy, radius in pixels */
+  function blurred(src, r) {
+    const c = mk(src.width, src.height), x = ctxOf(c);
+    x.filter = 'blur(' + r.toFixed(2) + 'px)';
+    x.drawImage(src, 0, 0);
+    x.filter = 'none';
+    return c;
+  }
+  /* 3x3 unsharp, the same shape the shrink uses */
+  function unsharp(d, w, hgt, amount) {
+    const src = new Uint8ClampedArray(d);
+    for (let y = 1; y < hgt - 1; y++) for (let xx = 1; xx < w - 1; xx++) {
+      const q = (y * w + xx) * 4;
+      for (let c = 0; c < 3; c++) {
+        const n = (src[q - 4 + c] + src[q + 4 + c] + src[q - w * 4 + c] + src[q + w * 4 + c]) / 4;
+        d[q + c] = src[q + c] + amount * (src[q + c] - n);
+      }
+    }
+  }
+  /* Adjusts a whole image. Returns a new canvas; the source is left alone. */
+  function adjustCanvas(src, a) {
+    if (!adjOn(a)) return src;
+    const w = src.width, hh = src.height, unit = Math.min(w, hh) / 1000;
+    const bl = +a.blur || 0;
+    let c = mk(w, hh), x = ctxOf(c);
+    if (bl > 0) { x.filter = 'blur(' + (bl * 14 * unit).toFixed(2) + 'px)'; }
+    x.drawImage(src, 0, 0);
+    x.filter = 'none';
+
+    /* local contrast wants a blurred copy of what we have so far */
+    const cl = +a.clarity || 0;
+    let lo = null;
+    if (Math.abs(cl) > 0.002) lo = ctxOf(blurred(c, Math.max(2, 18 * unit))).getImageData(0, 0, w, hh).data;
+
+    const img = x.getImageData(0, 0, w, hh), d = img.data;
+
+    /* one lookup table per channel for everything that is channel-independent */
+    const ex = Math.pow(2, (+a.exposure || 0) * 1.1), ct = +a.contrast || 0;
+    const hi = +a.highlights || 0, sh = +a.shadows || 0, wh = +a.whites || 0, bk = +a.blacks || 0;
+    const fd = (+a.fade || 0) * 0.22, iv = Math.min(1, Math.max(0, +a.invert || 0));
+    const tp = (+a.temp || 0) * 0.10, tn = (+a.tint || 0) * 0.10;
+    const off = [tp + tn * 0.5, -tn, -tp + tn * 0.5];
+    const lut = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
+    for (let i = 0; i < 256; i++) {
+      let v = i / 255;
+      v *= ex;
+      if (sh) v += sh * 0.42 * Math.pow(1 - Math.min(1, v), 3);
+      if (hi) v += hi * 0.42 * Math.pow(Math.min(1, v), 3);
+      if (bk) v += bk * 0.30 * Math.pow(1 - Math.min(1, v), 6);
+      if (wh) v += wh * 0.30 * Math.pow(Math.min(1, v), 6);
+      if (ct) v = (v - 0.5) * (1 + ct) + 0.5;
+      if (fd) v = v * (1 - fd) + fd;
+      if (iv) v = v * (1 - iv) + (1 - v) * iv;
+      for (let ch = 0; ch < 3; ch++) {
+        let o = v + off[ch];
+        lut[ch][i] = o < 0 ? 0 : o > 1 ? 255 : o * 255;
+      }
+    }
+    const lr = lut[0], lg = lut[1], lb = lut[2];
+    const sat = +a.saturation || 0, vib = +a.vibrance || 0, bw = Math.min(1, Math.max(0, +a.bw || 0));
+    const hu = (+a.hue || 0) * Math.PI, cosH = Math.cos(hu), sinH = Math.sin(hu);
+    /* luminance-preserving hue rotation */
+    const m = hu ? [
+      0.213 + cosH * 0.787 - sinH * 0.213, 0.715 - cosH * 0.715 - sinH * 0.715, 0.072 - cosH * 0.072 + sinH * 0.928,
+      0.213 - cosH * 0.213 + sinH * 0.143, 0.715 + cosH * 0.285 + sinH * 0.140, 0.072 - cosH * 0.072 - sinH * 0.283,
+      0.213 - cosH * 0.213 - sinH * 0.787, 0.715 - cosH * 0.715 + sinH * 0.715, 0.072 + cosH * 0.928 + sinH * 0.072
+    ] : null;
+    const gn = (+a.grain || 0) * 42;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      let r = lr[d[i]], g = lg[d[i + 1]], b = lb[d[i + 2]];
+      if (m) {
+        const r2 = r * m[0] + g * m[1] + b * m[2], g2 = r * m[3] + g * m[4] + b * m[5], b2 = r * m[6] + g * m[7] + b * m[8];
+        r = r2; g = g2; b = b2;
+      }
+      if (lo) {
+        r += cl * 1.1 * (r - lo[i]); g += cl * 1.1 * (g - lo[i + 1]); b += cl * 1.1 * (b - lo[i + 2]);
+      }
+      if (sat || vib || bw) {
+        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (sat || vib) {
+          let amt = sat;
+          if (vib) {
+            const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            amt += vib * (1 - (mx - mn) / 255);
+          }
+          r = l + (r - l) * (1 + amt); g = l + (g - l) * (1 + amt); b = l + (b - l) * (1 + amt);
+        }
+        if (bw) { r = r * (1 - bw) + l * bw; g = g * (1 - bw) + l * bw; b = b * (1 - bw) + l * bw; }
+      }
+      if (gn) { const n = (Math.random() - 0.5) * gn; r += n; g += n; b += n; }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b;
+    }
+    const sp = +a.sharpen || 0;
+    if (sp > 0) unsharp(d, w, hh, sp * 1.4);
+    x.putImageData(img, 0, 0);
+    return c;
+  }
+  /* an adjusted copy per (source, settings), so dragging a slider does not redo every layer */
+  const adjCache = new WeakMap();
+  function adjustedOnce(src, a) {
+    if (!adjOn(a)) return src;
+    let per = adjCache.get(src);
+    if (!per) { per = new Map(); adjCache.set(src, per); }
+    const key = ADJ_KEYS.map((k) => +a[k] || 0).join(',');
+    if (per.has(key)) return per.get(key);
+    const out = adjustCanvas(toCanvas(src), a);
+    if (per.size > 3) per.clear();
+    per.set(key, out);
+    return out;
+  }
+
+  const BLEND = {
+    normal: 'source-over', multiply: 'multiply', screen: 'screen', overlay: 'overlay',
+    darken: 'darken', lighten: 'lighten', 'color-dodge': 'color-dodge', 'color-burn': 'color-burn',
+    'hard-light': 'hard-light', 'soft-light': 'soft-light', difference: 'difference',
+    exclusion: 'exclusion', hue: 'hue', saturation: 'saturation', color: 'color', luminosity: 'luminosity'
+  };
+
   // ---------------------------------------------------------- design slot
+  /* Composes one or more images inside a slot's inner canvas.
+     items: [{ img, place, opacity, blend, adj }] drawn bottom first
+     place: { fit:'cover'|'contain', scale:1, dx:0, dy:0, rot:0, flipX:false }
+     opts:  { bg:'#rrggbb', adj:{...} } — adj is applied to the finished design. */
+  function makeDesignCanvas(size, items, k, opts) {
+    k = k || 1; opts = opts || {};
+    const c = mk(size.w * k, size.h * k), x = ctxOf(c);
+    if (opts.bg) { x.fillStyle = opts.bg; x.fillRect(0, 0, c.width, c.height); }
+    (items || []).forEach((it) => {
+      if (!it || !it.img || it.on === false) return;
+      const img = adjustedOnce(it.img, it.adj);
+      const p = Object.assign({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false }, it.place);
+      const base = p.fit === 'contain' ? Math.min(size.w / img.width, size.h / img.height)
+        : Math.max(size.w / img.width, size.h / img.height);
+      const s = base * (p.scale || 1) * k;
+      x.save();
+      x.globalAlpha = it.opacity === undefined ? 1 : Math.max(0, Math.min(1, it.opacity));
+      x.globalCompositeOperation = BLEND[it.blend] || 'source-over';
+      x.translate((size.w / 2 + (p.dx || 0)) * k, (size.h / 2 + (p.dy || 0)) * k);
+      if (p.rot) x.rotate(p.rot * Math.PI / 180);
+      x.scale(p.flipX ? -s : s, s);
+      x.drawImage(img, -img.width / 2, -img.height / 2);
+      x.restore();
+    });
+    return adjOn(opts.adj) ? adjustCanvas(c, opts.adj) : c;
+  }
+
   /* places an artwork inside a slot's inner canvas.
      place: { fit:'cover'|'contain', scale:1, dx:0, dy:0, rot:0, flipX:false, bg:'' }
      dx/dy are in inner-document pixels, measured from the centre. */
@@ -1046,6 +1209,7 @@
 
   root.GRLEngine = {
     Template, render, makeSlotCanvas, inspect, diff, encodeForStore, jpegWithDpi, toBlob, mk, ctxOf, clone,
-    psColor, hexToRgb, rgbToHex, solidFillOf, fxList, buildAdjustment, drawQuad, quadOf, drawPlaced, placementOf, quiltOf, displaceCanvas, SHARP
+    psColor, hexToRgb, rgbToHex, solidFillOf, fxList, buildAdjustment, drawQuad, quadOf, drawPlaced, placementOf, quiltOf, displaceCanvas, SHARP,
+    ADJ, ADJ_KEYS, adjOn, adjustCanvas, adjustedOnce, makeDesignCanvas, BLEND, toCanvas
   };
 })(typeof window !== 'undefined' ? window : globalThis);

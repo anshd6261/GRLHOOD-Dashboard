@@ -393,7 +393,11 @@ function mountPipeline(app) {
         const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ title } } } }`, { id: pid });
         let seoVar = 'Tough Case';
         for (const sm of SEO_MAP) { if (pv.product.variants.nodes.some((v) => v.title.includes(sm[0]))) { seoVar = sm[1]; break; } }
-        const seoTitle = title + ' — Phone Case | GIRLHOOD ' + seoVar;
+        const seoTitle = String(b.seoTitle || '').trim() || (title + ' — Phone Case | GIRLHOOD ' + seoVar);
+        const seoDesc = String(b.seoDescription || '').trim();
+        const bodyHtml = String(b.descriptionHtml || '');
+        const handle = String(b.handle || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+        const extraTags = (b.tags || []).map((t) => String(t).trim()).filter(Boolean);
         const mfs = [
             { namespace: 'custom', key: 'design_style', type: 'list.single_line_text_field', value: JSON.stringify(styles) },
             { namespace: 'custom', key: 'collection_group', type: 'list.single_line_text_field', value: JSON.stringify(groups) },
@@ -403,11 +407,17 @@ function mountPipeline(app) {
         ];
         if (sku) mfs.push({ namespace: 'mm-google-shopping', key: 'mpn', type: 'single_line_text_field', value: sku });
         if (b.design) mfs.push({ namespace: 'custom', key: 'grl_design', type: 'json', value: JSON.stringify(b.design) });
-        const d = await gql(`mutation($p:ProductUpdateInput!){ productUpdate(product:$p){ userErrors{ field message } } }`,
-            { p: { id: pid, tags: colors, descriptionHtml: '', seo: { title: seoTitle, description: '' }, metafields: mfs } });
+        if (b.colorHexes && Object.keys(b.colorHexes).length) mfs.push({ namespace: 'custom', key: 'color_hexes', type: 'json', value: JSON.stringify(b.colorHexes) });
+        const input = {
+            id: pid, tags: colors.concat(extraTags), descriptionHtml: bodyHtml,
+            seo: { title: seoTitle, description: seoDesc }, metafields: mfs
+        };
+        if (handle) input.handle = handle;
+        if (b.status === 'ACTIVE' || b.status === 'DRAFT') input.status = b.status;
+        const d = await gql(`mutation($p:ProductUpdateInput!){ productUpdate(product:$p){ userErrors{ field message } } }`, { p: input });
         fail(d.productUpdate.userErrors, 'product details');
         /* verify what landed; retry the filter metafields once if they are missing */
-        const read = () => gql(`query($id:ID!){ product(id:$id){ tags seo{ title }
+        const read = () => gql(`query($id:ID!){ product(id:$id){ tags handle onlineStoreUrl seo{ title description }
             m1: metafield(namespace:"custom", key:"design_style"){ value }
             m2: metafield(namespace:"custom", key:"collection_group"){ value } } }`, { id: pid });
         let got = (await read()).product || {};
@@ -421,7 +431,7 @@ function mountPipeline(app) {
             got = (await read()).product || {};
         }
         return {
-            seoTitle, tags: got.tags || [],
+            seoTitle, seoDesc, handle: got.handle || '', url: got.onlineStoreUrl || '', tags: got.tags || [],
             styles: got.m1 && got.m1.value ? JSON.parse(got.m1.value) : [],
             groups: got.m2 && got.m2.value ? JSON.parse(got.m2.value) : []
         };

@@ -615,12 +615,24 @@
 
   // -------------------------------------------------------------- render
   /* draft: { title, art (ImageBitmap), place: { slotKey: {...} }, bg, device, viewIds } */
+  /* the design layers of one slot, bottom first, with that slot's placements */
+  function slotItems(draft, pk) {
+    const place = (draft.place && draft.place[pk]) || {};
+    const layers = draft.layers && draft.layers.length ? draft.layers
+      : (draft.art ? [{ id: 'a', img: draft.art }] : []);
+    return layers.map((L) => ({
+      img: L.img, on: L.on !== false, opacity: L.opacity, blend: L.blend, adj: L.adj,
+      place: place[L.id] || place.a || (draft.place && draft.place[pk]) || {}
+    }));
+  }
   function slotCanvases(T, draft, k) {
     const out = {};
     for (const key of renderSlotKeys(T.rig)) {
       const size = T.tpl.slotSize(key);
       if (!size) continue;
-      const c = E.makeSlotCanvas(size, draft.art, draft.place[placeKey(T.rig, key)] || {}, k || 1);
+      const pk = placeKey(T.rig, key);
+      const c = E.makeDesignCanvas(size, slotItems(draft, pk), k || 1,
+        { bg: (draft.slotBg && draft.slotBg[pk]) || '', adj: draft.designAdj });
       c._v = draft.rev || 0;
       out[key] = c;
     }
@@ -638,7 +650,8 @@
     let mi = 0;
     for (let i = 0; i < views.length; i++) {
       const v = views[i];
-      const canvas = E.render(T.tpl, viewState(T, v, { slots, bg: draft.bg, device: draft.device, cache }), { scale: 1 });
+      let canvas = E.render(T.tpl, viewState(T, v, { slots, bg: draft.bg, device: draft.device, cache }), { scale: 1 });
+      if (E.adjOn(draft.finalAdj)) canvas = E.adjustCanvas(canvas, draft.finalAdj);
       const enc = await E.encodeForStore(canvas, { maxWidth: s.maxWidth, minKB: s.minKB, maxKB: s.maxKB });
       const ext = enc.type === 'image/webp' ? '.webp' : '.jpg';
       out.push({ view: v, blob: enc.blob, type: enc.type, name: fileBase(draft.title, v, v.kind === 'model' ? mi++ : i) + ext, alt: altFor(draft.title, v), width: enc.width, height: enc.height, quality: enc.quality });
@@ -652,7 +665,7 @@
     const key = slotKeys(T.rig, 'primary')[0] || slotKeys(T.rig)[0];
     if (!key) throw new Error('This mockup has no design slot');
     const size = T.tpl.slotSize(key);
-    const c = E.makeSlotCanvas(size, draft.art, draft.place[key] || {}, 1);
+    const c = E.makeDesignCanvas(size, slotItems(draft, key), 1, { bg: (draft.slotBg && draft.slotBg[key]) || '', adj: draft.designAdj });
     const png = await E.toBlob(c, 'image/png');
     const flat = E.mk(c.width, c.height), fx = E.ctxOf(flat);
     fx.fillStyle = '#ffffff'; fx.fillRect(0, 0, flat.width, flat.height); fx.drawImage(c, 0, 0);
@@ -718,8 +731,14 @@
       return pf.width + ' x ' + pf.height + ' px, PNG ' + (pf.png.size / 1048576).toFixed(1) + ' MB, JPG ' + (pf.jpg.size / 1048576).toFixed(1) + ' MB';
     });
     await step('details', async () => {
-      const j = await api.post('/product/details', { productId: res.productId, title: draft.title, sku: res.sku, colors: draft.colors || [], styles: draft.styles || [], groups: draft.groups || [], design });
-      res.seoTitle = j.seoTitle;
+      const j = await api.post('/product/details', {
+        productId: res.productId, title: draft.title, sku: res.sku,
+        colors: draft.colors || [], styles: draft.styles || [], groups: draft.groups || [], design,
+        seoTitle: draft.seoTitle || '', seoDescription: draft.seoDescription || '',
+        descriptionHtml: draft.descriptionHtml || '', handle: draft.handle || '',
+        tags: draft.tags || [], colorHexes: draft.colorHexes || {}, status: draft.status || 'DRAFT'
+      });
+      res.seoTitle = j.seoTitle; res.handle = j.handle; res.url = j.url;
       const want = (draft.colors || []).slice().sort().join(','), got = (j.tags || []).slice().sort().join(',');
       if (want !== got) res.warnings.push('Colour tags differ: wanted [' + want + '], store has [' + got + ']');
       return 'Tags [' + (j.tags || []).join(', ') + '], style [' + j.styles.join(', ') + '], collection [' + j.groups.join(', ') + ']';
@@ -810,6 +829,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, cloud, STEPS,
-    autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
+    autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);

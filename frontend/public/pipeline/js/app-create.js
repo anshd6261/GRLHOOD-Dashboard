@@ -1,23 +1,41 @@
-/* GRLHOOD Pipeline — Create: artwork → placement → views → details → publish */
+/* GRLHOOD Pipeline — Case Creator: artwork → design → views → finish → details → publish */
 (function () {
   'use strict';
   const G = window.GRL, E = window.GRLEngine, UI = G.ui, S = UI.S;
   const { h, icon, toast, paint, field, seg, page } = UI;
-  const STEPS = ['Artwork', 'Placement', 'Views', 'Details', 'Publish'];
+  const STEPS = ['Artwork', 'Design', 'Views', 'Finish', 'Details', 'Publish'];
   const MARGIN = 0.14;
-  const fresh = () => ({ step: 0, title: '', art: null, artName: '', place: {}, slot: '', link: true, bg: '', device: '', viewIds: null, pv: '',
-    colors: [], styles: [], groups: [], palette: [], rev: 1, plan: {}, running: false, result: null, error: '' });
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const defPlace = () => ({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false });
+  const defAdj = () => Object.assign({}, E.ADJ);
+  let uid = 0;
+
+  const fresh = () => ({
+    step: 0, title: '',
+    layers: [], place: {}, slotBg: {}, designAdj: defAdj(), finalAdj: defAdj(),
+    sel: '', slot: '', link: true, bg: '', device: '', viewIds: null, pv: '',
+    colors: [], styles: [], groups: [], tags: [], colorHexes: {}, palette: [],
+    descriptionHtml: '', descTouched: false, seoTitle: '', seoDescription: '', seoTouched: false, handle: '', status: 'DRAFT',
+    rev: 1, plan: {}, running: false, result: null, error: ''
+  });
   let C = fresh();
   let gen = 0;
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const defPlace = () => ({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false, bg: '' });
-  const draft = () => ({ title: C.title.trim(), art: C.art, place: C.place, bg: C.bg, device: C.device, colors: C.colors, styles: C.styles, groups: C.groups, rev: C.rev });
+
+  const liveLayers = () => C.layers.filter((l) => l.on !== false);
+  const draft = () => ({
+    title: C.title.trim(), layers: C.layers, place: C.place, slotBg: C.slotBg,
+    designAdj: C.designAdj, finalAdj: C.finalAdj, bg: C.bg, device: C.device,
+    colors: C.colors, styles: C.styles, groups: C.groups, tags: C.tags, colorHexes: pickedHexes(),
+    descriptionHtml: C.descriptionHtml, seoTitle: C.seoTitle, seoDescription: C.seoDescription,
+    handle: C.handle, status: C.status, rev: C.rev
+  });
   const chosen = (T) => {
     const all = G.sortedViews(T.rig, true);
     if (!C.viewIds) C.viewIds = new Set(all.map((v) => v.id));
     return all.filter((v) => C.viewIds.has(v.id));
   };
-  const ready = () => !!(S.T && C.art && C.title.trim());
+  const ready = () => !!(S.T && liveLayers().length && C.title.trim());
+  const pickedHexes = () => { const o = {}; C.colors.forEach((c) => { if (C.colorHexes[c]) o[c] = C.colorHexes[c]; }); return o; };
 
   // ------------------------------------------------------------- zip
   const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -45,16 +63,26 @@
   };
 
   // ------------------------------------------------------------- art
-  async function setArt(files) {
-    const f = [...files.values()].filter((x) => /^image\//.test(x.type) || /\.(png|jpe?g|webp|avif)$/i.test(x.name))[0];
-    if (!f) return toast('Use a PNG, JPG or WebP file', 'bad');
-    let bmp;
-    try { bmp = await createImageBitmap(f); } catch (e) { return toast('This image could not be opened. Export it as PNG or JPG.', 'bad'); }
-    C.art = bmp; C.artName = f.name; C.rev++;
-    if (!C.title) C.title = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
-    C.palette = paletteOf(bmp);
-    C.result = null; C.plan = {};
+  async function addArt(files) {
+    const list = [...files.values()].filter((x) => /^image\//.test(x.type) || /\.(png|jpe?g|webp|avif|gif)$/i.test(x.name));
+    if (!list.length) return toast('Use a PNG, JPG or WebP file', 'bad');
+    let added = 0;
+    for (const f of list) {
+      let bmp;
+      try { bmp = await createImageBitmap(f); } catch (e) { toast('"' + f.name + '" could not be opened', 'bad'); continue; }
+      const L = { id: 'L' + (++uid), img: bmp, name: f.name.replace(/\.[^.]+$/, ''), on: true, opacity: 1, blend: 'normal', adj: defAdj() };
+      C.layers.push(L); C.sel = L.id; added++;
+      if (!C.title) C.title = L.name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+    }
+    if (!added) return;
+    C.rev++; C.palette = paletteOf(C.layers[0].img); C.result = null; C.plan = {};
     UI.render();
+  }
+  function removeLayer(id) {
+    C.layers = C.layers.filter((l) => l.id !== id);
+    Object.keys(C.place).forEach((k) => { delete C.place[k][id]; });
+    if (C.sel === id) C.sel = C.layers.length ? C.layers[C.layers.length - 1].id : '';
+    C.rev++; C.result = null; UI.render();
   }
   /* a few dominant colours of the artwork, offered as background colours */
   function paletteOf(bmp) {
@@ -76,84 +104,156 @@
   }
   function sharpness(T) {
     const key = G.slotKeys(T.rig, 'primary')[0] || G.slotKeys(T.rig)[0], size = key && T.tpl.slotSize(key);
-    if (!size || !C.art) return null;
-    const need = Math.max(size.w / C.art.width, size.h / C.art.height);
+    const art = C.layers[0] && C.layers[0].img;
+    if (!size || !art) return null;
+    const need = Math.max(size.w / art.width, size.h / art.height);
     return { size, need, ok: need <= 1.15 };
   }
-  function drawArt(x, size, art, p, k) {
-    const base = p.fit === 'contain' ? Math.min(size.w / art.width, size.h / art.height) : Math.max(size.w / art.width, size.h / art.height);
-    const s = base * (p.scale || 1) * k;
-    x.translate((size.w / 2 + (p.dx || 0)) * k, (size.h / 2 + (p.dy || 0)) * k);
-    if (p.rot) x.rotate(p.rot * Math.PI / 180);
-    x.scale(p.flipX ? -s : s, s);
-    x.drawImage(art, -art.width / 2, -art.height / 2);
+  function placeOf(slot, id) {
+    if (!C.place[slot]) C.place[slot] = {};
+    if (!C.place[slot][id]) C.place[slot][id] = defPlace();
+    return C.place[slot][id];
   }
-  /* copies the active slot's placement to the other slots, scaled to their size */
+  /* copies the active slot's placements to the other slots, scaled to their size */
   function linkSlots(T) {
     if (!C.link) return;
-    const a = T.tpl.slotSize(C.slot), p = C.place[C.slot];
+    const a = T.tpl.slotSize(C.slot);
     G.slotKeys(T.rig).forEach((k) => {
-      if (k === C.slot) return;
+      if (k === C.slot || !a) return;
       const b = T.tpl.slotSize(k);
-      if (!a || !b) return;
-      C.place[k] = Object.assign({}, p, { dx: Math.round(p.dx * b.w / a.w), dy: Math.round(p.dy * b.h / a.h) });
+      if (!b) return;
+      if (!C.place[k]) C.place[k] = {};
+      C.layers.forEach((L) => {
+        const p = placeOf(C.slot, L.id);
+        C.place[k][L.id] = Object.assign({}, p, { dx: Math.round(p.dx * b.w / a.w), dy: Math.round(p.dy * b.h / a.h) });
+      });
+      C.slotBg[k] = C.slotBg[C.slot] || '';
     });
   }
-  function previewSlots(T) {
-    const out = {};
+  function previewSlots(T, k) {
+    const out = {}, d = draft();
     G.renderSlotKeys(T.rig).forEach((key) => {
       const size = T.tpl.slotSize(key);
       if (!size) return;
-      const c = E.makeSlotCanvas(size, C.art, C.place[G.placeKey(T.rig, key)] || {}, Math.min(1, 900 / size.w));
+      const pk = G.placeKey(T.rig, key);
+      const c = E.makeDesignCanvas(size, G.slotItems(d, pk), k || Math.min(1, 900 / size.w), { bg: C.slotBg[pk] || '', adj: C.designAdj });
       c._v = C.rev;
       out[key] = c;
     });
     return out;
   }
 
+  // ------------------------------------------------------ adjust panel
+  const ADJ_GROUPS = [
+    ['Light', [['exposure', 'Exposure'], ['contrast', 'Contrast'], ['highlights', 'Highlights'], ['shadows', 'Shadows'], ['whites', 'Whites'], ['blacks', 'Blacks'], ['fade', 'Fade']]],
+    ['Colour', [['saturation', 'Saturation'], ['vibrance', 'Vibrance'], ['temp', 'Warmth'], ['tint', 'Tint'], ['hue', 'Hue shift'], ['bw', 'Black & white']]],
+    ['Detail', [['clarity', 'Clarity'], ['sharpen', 'Sharpen'], ['blur', 'Blur'], ['grain', 'Grain'], ['invert', 'Invert']]]
+  ];
+  const ONE_SIDED = { bw: 1, invert: 1, sharpen: 1, blur: 1, grain: 1, clarity: 0 };
+  const LOOKS = [
+    ['None', {}],
+    ['Punch', { contrast: 0.22, vibrance: 0.3, clarity: 0.18 }],
+    ['Soft', { contrast: -0.1, fade: 0.3, saturation: -0.08 }],
+    ['Warm', { temp: 0.28, vibrance: 0.14, shadows: 0.12 }],
+    ['Cool', { temp: -0.26, tint: 0.08, contrast: 0.08 }],
+    ['Matte', { fade: 0.42, blacks: 0.2, saturation: -0.12 }],
+    ['Mono', { bw: 1, contrast: 0.18, clarity: 0.2 }],
+    ['Film', { fade: 0.2, grain: 0.3, temp: 0.12, contrast: 0.1 }]
+  ];
+  let adjTab = 'Light';
+  /* one adjustment editor, shared by the design and the finish step */
+  function adjustPanel(get, onChange, opts) {
+    opts = opts || {};
+    const rows = h('div', { class: 'sliders' });
+    const draw = () => {
+      const a = get();
+      rows.replaceChildren();
+      (ADJ_GROUPS.filter((g) => g[0] === adjTab)[0] || ADJ_GROUPS[0])[1].forEach(([key, label]) => {
+        const one = ONE_SIDED[key] === 1;
+        const out = h('output');
+        const show = () => { const v = +a[key] || 0; out.textContent = v ? (v > 0 && !one ? '+' : '') + Math.round(v * 100) : '0'; out.className = v ? 'on' : ''; };
+        const r = h('input', {
+          type: 'range', min: String(one ? 0 : -100), max: '100', step: '1', value: String(Math.round((+a[key] || 0) * 100)),
+          oninput: (e) => { a[key] = +e.target.value / 100; show(); onChange(); },
+          ondblclick: (e) => { a[key] = 0; e.target.value = 0; show(); onChange(); }
+        });
+        show();
+        rows.appendChild(h('div', { class: 'slider' }, h('label', null, label), r, out));
+      });
+    };
+    draw();
+    const tabs = seg(ADJ_GROUPS.map((g) => g[0]), adjTab, (t) => { adjTab = t; draw(); });
+    const looks = h('div', { class: 'chips' }, LOOKS.map(([name, preset]) => h('button', {
+      class: 'chip', type: 'button',
+      onclick: () => { const a = get(); Object.keys(E.ADJ).forEach((k) => { a[k] = 0; }); Object.keys(preset).forEach((k) => { a[k] = preset[k]; }); draw(); onChange(); }
+    }, name)));
+    return h('div', { class: 'stack m' },
+      h('div', { class: 'row between' }, tabs,
+        h('button', { class: 'btn sm ghost', onclick: () => { const a = get(); Object.keys(E.ADJ).forEach((k) => { a[k] = 0; }); draw(); onChange(); } }, 'Reset all')),
+      rows,
+      opts.noLooks ? null : h('div', { class: 'stack xs' }, h('span', { class: 'lab' }, 'Looks'), looks));
+  }
+
   // ---------------------------------------------------------- step 0
   function artStep(T) {
     const sh = sharpness(T);
-    const left = C.art
-      ? h('div', { class: 'card stack m' },
-        h('div', { class: 'shot checker', style: { maxWidth: '420px' } }, (() => { const c = h('canvas'); const k = Math.min(1, 840 / C.art.width); c.width = Math.round(C.art.width * k); c.height = Math.round(C.art.height * k); c.getContext('2d').drawImage(C.art, 0, 0, c.width, c.height); return c; })()),
-        h('div', { class: 'row between' }, h('div', null, h('b', null, C.artName), h('div', { class: 'small mute' }, C.art.width + ' × ' + C.art.height + ' px')),
-          sh ? h('span', { class: 'badge ' + (sh.ok ? 'ok' : 'warn') }, sh.ok ? 'Sharp at print size' : 'Will be enlarged ' + sh.need.toFixed(1) + '×') : null),
-        sh && !sh.ok ? h('div', { class: 'note' }, 'Artwork is smaller than the print area (' + sh.size.w + ' × ' + sh.size.h + ' px).') : null,
-        UI.dropZone('Replace the artwork', h('span', null, 'drop another file or click'), setArt, { accept: 'image/*' }))
-      : UI.dropZone('Drop the artwork here', h('span', null, 'PNG, JPG or WebP'), setArt, { accept: 'image/*' });
-    const right = h('div', { class: 'card stack m sticky' },
-      field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; next.disabled = !ready(); } })),
-      S.templates.length > 1 ? field('Mockup', UI.select(S.templates.map((t) => [t.id, t.name]), T.rec.id, async (id) => { await UI.useTemplate(id, true); C.place = {}; C.viewIds = null; C.slot = ''; UI.render(); }, 'in'))
-        : h('dl', { class: 'kv' }, h('dt', null, 'Mockup'), h('dd', null, T.rec.name), h('dt', null, 'Views'), h('dd', null, G.sortedViews(T.rig, true).length + ' on')),
-      (() => { next = h('button', { class: 'btn pri', disabled: !ready(), onclick: () => go(1) }, 'Place the design'); return next; })());
+    const list = h('div', { class: 'artgrid' }, C.layers.map((L) => {
+      const cv = h('canvas');
+      const k = Math.min(1, 460 / L.img.width);
+      cv.width = Math.round(L.img.width * k); cv.height = Math.round(L.img.height * k);
+      cv.getContext('2d').drawImage(L.img, 0, 0, cv.width, cv.height);
+      return h('figure', { class: 'artcard' },
+        h('div', { class: 'shot checker' }, cv),
+        h('figcaption', null,
+          h('b', null, L.name),
+          h('span', { class: 'mono dim' }, L.img.width + ' × ' + L.img.height),
+          h('button', { class: 'xbtn', title: 'Remove', onclick: () => removeLayer(L.id) }, '×')));
+    }));
+    const left = h('div', { class: 'stack' },
+      C.layers.length ? list : null,
+      UI.dropZone(C.layers.length ? 'Add another image' : 'Drop the artwork', h('span', null, 'PNG, JPG or WebP · several at once is fine'), addArt, { accept: 'image/*', multiple: true }));
+    const right = h('aside', { class: 'rail' },
+      h('div', { class: 'stack m' },
+        field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; if (nextBtn) nextBtn.disabled = !ready(); } })),
+        S.templates.length > 1
+          ? field('Mockup', UI.select(S.templates.map((t) => [t.id, t.name]), T.rec.id, async (id) => { await UI.useTemplate(id, true); C.place = {}; C.viewIds = null; C.slot = ''; UI.render(); }, 'in'))
+          : h('dl', { class: 'kv' }, h('dt', null, 'Mockup'), h('dd', null, T.rec.name), h('dt', null, 'Views'), h('dd', null, G.sortedViews(T.rig, true).length + ' on')),
+        sh ? h('dl', { class: 'kv' },
+          h('dt', null, 'Print area'), h('dd', { class: 'mono' }, sh.size.w + ' × ' + sh.size.h),
+          h('dt', null, 'Sharpness'), h('dd', null, h('span', { class: 'badge ' + (sh.ok ? 'ok' : 'warn') }, sh.ok ? 'Sharp at print size' : 'Enlarged ' + sh.need.toFixed(1) + '×'))) : null,
+        (() => { nextBtn = h('button', { class: 'btn pri wide', disabled: !ready(), onclick: () => go(1) }, 'Design the case'); return nextBtn; })()));
     return h('div', { class: 'split' }, left, right);
   }
-  let next = null;
+  let nextBtn = null;
 
   // ---------------------------------------------------------- step 1
-  function placeStep(T) {
+  function designStep(T) {
     const keys = G.slotKeys(T.rig);
     if (!keys.length) return h('div', { class: 'note' }, 'No design slot. Mark one in Mockups › Slots & colours.');
     if (keys.indexOf(C.slot) < 0) C.slot = G.slotKeys(T.rig, 'primary')[0] || keys[0];
-    keys.forEach((k) => { if (!C.place[k]) C.place[k] = defPlace(); });
+    if (!C.layers.some((l) => l.id === C.sel)) C.sel = C.layers.length ? C.layers[C.layers.length - 1].id : '';
     const views = chosenOrAll(T);
     if (!views.some((v) => v.id === C.pv)) C.pv = views[0] ? views[0].id : '';
-    const P = () => C.place[C.slot];
+    const sel = () => C.layers.filter((l) => l.id === C.sel)[0];
+    const P = () => placeOf(C.slot, C.sel);
     let size = T.tpl.slotSize(C.slot);
     const cv = h('canvas'), pv = h('canvas', { width: 8, height: 10 });
-    const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv, h('span', { class: 'hint' }, 'Drag to move · scroll or pinch to resize · arrow keys nudge'));
+    const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv, h('span', { class: 'hint' }, 'Drag to move · scroll to resize · arrows nudge'));
     let raf = 0, pvTimer = 0;
     const drawStage = () => {
       const cssW = stage.clientWidth || 520, dpr = Math.min(2, window.devicePixelRatio || 1);
       const k = cssW * dpr / (size.w * (1 + 2 * MARGIN)), m = MARGIN * size.w * k, sw = size.w * k, sh = size.h * k;
       cv.width = Math.round(sw + 2 * m); cv.height = Math.round(sh + 2 * m);
-      const x = cv.getContext('2d'), p = P();
-      x.save(); x.globalAlpha = 0.24; x.translate(m, m); drawArt(x, size, C.art, p, k); x.restore();
+      const x = cv.getContext('2d'), d = draft();
+      const items = G.slotItems(d, C.slot);
+      x.save(); x.globalAlpha = 0.2; x.translate(m, m);
+      items.forEach((it) => { if (!it.img) return; const p = Object.assign({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false }, it.place); const base = p.fit === 'contain' ? Math.min(size.w / it.img.width, size.h / it.img.height) : Math.max(size.w / it.img.width, size.h / it.img.height); const s2 = base * (p.scale || 1) * k; x.save(); x.translate((size.w / 2 + p.dx) * k, (size.h / 2 + p.dy) * k); if (p.rot) x.rotate(p.rot * Math.PI / 180); x.scale(p.flipX ? -s2 : s2, s2); x.drawImage(it.img, -it.img.width / 2, -it.img.height / 2); x.restore(); });
+      x.restore();
       x.clearRect(m, m, sw, sh);
-      x.drawImage(E.makeSlotCanvas(size, C.art, p, k), m, m, sw, sh);
-      x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(243,198,213,.95)'; x.strokeRect(m, m, sw, sh);
-      x.setLineDash([6 * dpr, 6 * dpr]); x.strokeStyle = 'rgba(243,198,213,.6)'; x.beginPath();
+      x.drawImage(E.makeDesignCanvas(size, items, k, { bg: C.slotBg[C.slot] || '', adj: C.designAdj }), m, m, sw, sh);
+      x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(255,255,255,.75)'; x.strokeRect(m, m, sw, sh);
+      const p = P();
+      x.setLineDash([6 * dpr, 6 * dpr]); x.strokeStyle = 'rgba(255,255,255,.35)'; x.beginPath();
       if (!p.dx) { x.moveTo(m + sw / 2, 0); x.lineTo(m + sw / 2, cv.height); }
       if (!p.dy) { x.moveTo(0, m + sh / 2); x.lineTo(cv.width, m + sh / 2); }
       x.stroke(); x.setLineDash([]);
@@ -168,12 +268,13 @@
       const p = P();
       ctl.scale.value = Math.round(p.scale * 100); ctl.scaleOut.textContent = Math.round(p.scale * 100) + '%';
       ctl.rot.value = p.rot; ctl.rotOut.textContent = Math.round(p.rot) + '°';
-      ctl.pos.textContent = (p.dx > 0 ? '+' : '') + p.dx + ', ' + (p.dy > 0 ? '+' : '') + p.dy + ' px';
+      ctl.pos.textContent = (p.dx > 0 ? '+' : '') + p.dx + ', ' + (p.dy > 0 ? '+' : '') + p.dy;
+      if (ctl.op) { const L = sel(); ctl.op.value = Math.round((L ? L.opacity : 1) * 100); ctl.opOut.textContent = Math.round((L ? L.opacity : 1) * 100) + '%'; }
     };
     const changed = () => {
       C.rev++; C.result = null; linkSlots(T); sync();
       cancelAnimationFrame(raf); raf = requestAnimationFrame(drawStage);
-      clearTimeout(pvTimer); pvTimer = setTimeout(drawPreview, 60);
+      clearTimeout(pvTimer); pvTimer = setTimeout(drawPreview, 70);
     };
     /* pointer: drag moves, two fingers pinch */
     const pts = new Map();
@@ -207,34 +308,80 @@
       P().dx += d[0] * n; P().dy += d[1] * n; changed();
     });
     ctl.scale = h('input', { type: 'range', min: '5', max: '400', step: '1', oninput: (e) => { P().scale = +e.target.value / 100; changed(); } });
-    ctl.scaleOut = h('output'); ctl.rotOut = h('output'); ctl.pos = h('output', { style: { textAlign: 'left' } });
+    ctl.scaleOut = h('output'); ctl.rotOut = h('output'); ctl.pos = h('output');
     ctl.rot = h('input', { type: 'range', min: '-180', max: '180', step: '1', oninput: (e) => { let r = +e.target.value; if (Math.abs(r) < 3) r = 0; P().rot = r; changed(); } });
-    const bgIn = h('input', { type: 'color', value: P().bg || '#ffffff', oninput: (e) => { P().bg = e.target.value; changed(); } });
-    const panel = h('div', { class: 'card stack m' },
-      keys.length > 1 ? h('div', { class: 'row between' },
-        seg(keys.map((k) => [k, T.rig.slots[k].role === 'primary' ? 'Main design' : 'Second design']), C.slot, (k) => { C.slot = k; UI.render(); }),
-        h('label', { class: 'row small', style: { gap: '8px', cursor: 'pointer' } }, (() => { const t = h('button', { class: 'tog' + (C.link ? ' on' : ''), onclick: () => { C.link = !C.link; t.classList.toggle('on', C.link); if (C.link) changed(); } }); return t; })(), 'Same on both')) : null,
-      h('div', { class: 'ctl' }, h('label', null, 'Fit'), seg([['cover', 'Fill'], ['contain', 'Fit inside']], P().fit, (f) => { P().fit = f; changed(); }), h('span')),
-      h('div', { class: 'ctl' }, h('label', null, 'Size'), ctl.scale, ctl.scaleOut),
-      h('div', { class: 'ctl' }, h('label', null, 'Rotate'), ctl.rot, ctl.rotOut),
-      h('div', { class: 'ctl' }, h('label', null, 'Position'), ctl.pos, h('span')),
-      h('div', { class: 'ctl' }, h('label', null, 'Behind'), h('div', { class: 'row' }, bgIn,
-        h('button', { class: 'btn sm ghost', onclick: () => { P().bg = ''; changed(); } }, 'Transparent')), h('span')),
-      h('div', { class: 'row' },
+    ctl.op = h('input', { type: 'range', min: '0', max: '100', step: '1', oninput: (e) => { const L = sel(); if (L) L.opacity = +e.target.value / 100; ctl.opOut.textContent = e.target.value + '%'; changed(); } });
+    ctl.opOut = h('output');
+
+    /* layer list */
+    const layerRows = h('div', { class: 'layers' }, C.layers.slice().reverse().map((L) => {
+      const i = C.layers.indexOf(L);
+      const th = h('canvas', { class: 'lthumb', width: 40, height: 50 });
+      const k = Math.min(40 / L.img.width, 50 / L.img.height);
+      const tx = th.getContext('2d'); tx.drawImage(L.img, (40 - L.img.width * k) / 2, (50 - L.img.height * k) / 2, L.img.width * k, L.img.height * k);
+      return h('div', { class: 'lrow' + (L.id === C.sel ? ' on' : '') + (L.on === false ? ' off' : ''), onclick: () => { C.sel = L.id; UI.render(); } },
+        th,
+        h('div', { class: 'lmeta' }, h('b', null, L.name), h('small', null, L.blend === 'normal' ? Math.round(L.opacity * 100) + '%' : L.blend + ' · ' + Math.round(L.opacity * 100) + '%')),
+        h('div', { class: 'lacts' },
+          h('button', { class: 'ibtn', title: L.on === false ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); L.on = L.on === false; C.rev++; C.result = null; UI.render(); } }, icon(L.on === false ? 'eyeoff' : 'eye')),
+          h('button', { class: 'ibtn', title: 'Move up', disabled: i === C.layers.length - 1, onclick: (e) => { e.stopPropagation(); C.layers.splice(i + 1, 0, C.layers.splice(i, 1)[0]); C.rev++; UI.render(); } }, icon('up')),
+          h('button', { class: 'ibtn', title: 'Move down', disabled: i === 0, onclick: (e) => { e.stopPropagation(); C.layers.splice(i - 1, 0, C.layers.splice(i, 1)[0]); C.rev++; UI.render(); } }, icon('down')),
+          h('button', { class: 'ibtn danger', title: 'Remove', onclick: (e) => { e.stopPropagation(); removeLayer(L.id); } }, '×')));
+    }));
+
+    const bgIn = h('input', { type: 'color', value: C.slotBg[C.slot] || '#ffffff', oninput: (e) => { C.slotBg[C.slot] = e.target.value; changed(); } });
+    const transform = h('div', { class: 'stack m' },
+      h('div', { class: 'slider' }, h('label', null, 'Size'), ctl.scale, ctl.scaleOut),
+      h('div', { class: 'slider' }, h('label', null, 'Rotate'), ctl.rot, ctl.rotOut),
+      h('div', { class: 'slider' }, h('label', null, 'Opacity'), ctl.op, ctl.opOut),
+      h('div', { class: 'slider' }, h('label', null, 'Offset'), h('span'), ctl.pos),
+      h('div', { class: 'duo' },
+        field('Fit', seg([['cover', 'Fill'], ['contain', 'Fit inside']], P().fit, (f) => { P().fit = f; changed(); })),
+        field('Blend', UI.select(Object.keys(E.BLEND).map((b) => [b, b[0].toUpperCase() + b.slice(1).replace(/-/g, ' ')]), (sel() || {}).blend || 'normal', (b) => { const L = sel(); if (L) L.blend = b; changed(); }, 'in sm'))),
+      h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm', onclick: () => { P().flipX = !P().flipX; changed(); } }, 'Flip'),
         h('button', { class: 'btn sm', onclick: () => { P().dx = 0; P().dy = 0; changed(); } }, 'Centre'),
-        h('button', { class: 'btn sm ghost', onclick: () => { C.place[C.slot] = defPlace(); changed(); } }, 'Reset')));
-    const right = h('div', { class: 'stack m sticky' },
+        h('button', { class: 'btn sm ghost', onclick: () => { C.place[C.slot][C.sel] = defPlace(); changed(); } }, 'Reset')),
+      field('Behind the design', h('div', { class: 'row' }, bgIn,
+        h('button', { class: 'btn sm ghost', onclick: () => { C.slotBg[C.slot] = ''; changed(); } }, 'Transparent'))));
+
+    let tab = designTab;
+    const panelBody = h('div');
+    const drawPanel = () => {
+      designTab = tab;
+      panelBody.replaceChildren(
+        tab === 'Transform' ? transform
+          : tab === 'Layer colour' ? adjustPanel(() => (sel() || { }).adj || defAdj(), () => { C.rev++; changed(); })
+            : adjustPanel(() => C.designAdj, () => { C.rev++; changed(); }));
+    };
+    const panelTabs = seg(['Transform', 'Layer colour', 'Whole design'], tab, (t) => { tab = t; drawPanel(); });
+    drawPanel();
+
+    const right = h('aside', { class: 'rail' },
       h('div', { class: 'shot checker' }, pv),
-      views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; drawPreview(); }, 'in') : null,
-      panel,
-      h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn pri', onclick: () => go(2) }, 'Choose the views')));
+      views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; drawPreview(); }, 'in sm') : null,
+      keys.length > 1 ? h('div', { class: 'row between' },
+        seg(keys.map((k) => [k, T.rig.slots[k].role === 'primary' ? 'Main' : 'Second']), C.slot, (k) => { C.slot = k; UI.render(); }),
+        h('label', { class: 'row small', style: { gap: '8px', cursor: 'pointer' } },
+          (() => { const t = h('button', { class: 'tog' + (C.link ? ' on' : ''), onclick: () => { C.link = !C.link; t.classList.toggle('on', C.link); if (C.link) changed(); } }); return t; })(), 'Same on both')) : null,
+      h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Layers'), layerRows,
+        UI.dropZone('Add image', h('span', null, 'drop or click'), addArt, { accept: 'image/*', multiple: true, small: true })),
+      h('div', { class: 'stack m' }, panelTabs, panelBody),
+      h('button', { class: 'btn pri wide', onclick: () => go(2) }, 'Choose the views'));
+
     const mine = ++gen;
-    requestAnimationFrame(() => { if (mine !== gen) return; size = T.tpl.slotSize(C.slot); sync(); drawStage(); drawPreview(); });
-    const onResize = () => { if (!document.body.contains(stage)) return window.removeEventListener('resize', onResize); drawStage(); };
+    requestAnimationFrame(() => { if (mine !== gen) return; size = T.tpl.slotSize(C.slot); fitStage(); sync(); drawStage(); drawPreview(); });
+    /* the stage is as big as the shorter of the column and the window allows */
+    const fitStage = () => {
+      const ar = size.w / size.h;
+      stage.style.maxWidth = Math.round(Math.max(260, Math.min(620, (window.innerHeight - 250) * ar))) + 'px';
+    };
+    const onResize = () => { if (!document.body.contains(stage)) return window.removeEventListener('resize', onResize); fitStage(); drawStage(); };
     window.addEventListener('resize', onResize);
-    return h('div', { class: 'split' }, h('div', { style: { maxWidth: '640px', width: '100%', justifySelf: 'center' } }, stage), right);
+    fitStage();
+    return h('div', { class: 'split wide-left' }, h('div', { class: 'stagewrap' }, stage), right);
   }
+  let designTab = 'Transform';
   function chosenOrAll(T) {
     const all = G.sortedViews(T.rig, true);
     if (!C.viewIds) C.viewIds = new Set(all.map((v) => v.id));
@@ -246,19 +393,27 @@
   function viewsStep(T) {
     const all = G.sortedViews(T.rig, true);
     if (!C.viewIds) C.viewIds = new Set(all.map((v) => v.id));
-    const count = h('b'), nextBtn = h('button', { class: 'btn pri', onclick: () => go(3) }, 'Add the details');
-    const syncCount = () => { const n = all.filter((v) => C.viewIds.has(v.id)).length; count.textContent = n + ' of ' + all.length + ' views'; nextBtn.disabled = !n; };
+    const count = h('b'), nxt = h('button', { class: 'btn pri wide', onclick: () => go(3) }, 'Final touches');
+    const syncCount = () => { const n = all.filter((v) => C.viewIds.has(v.id)).length; count.textContent = n + ' of ' + all.length; nxt.disabled = !n; };
     const cards = [];
-    const grid = h('div', { class: 'grid gauto' });
-    all.forEach((v) => {
-      const cv = h('canvas', { width: 8, height: 10 });
-      const card = h('div', { class: 'vcard pick' + (C.viewIds.has(v.id) ? ' on' : ''), onclick: () => {
-        if (C.viewIds.has(v.id)) C.viewIds.delete(v.id); else C.viewIds.add(v.id);
-        card.classList.toggle('on', C.viewIds.has(v.id)); syncCount(); C.result = null;
-      } }, h('div', { class: 'pic checker' }, cv, h('span', { class: 'badge' + (v.kind === 'model' ? ' pink' : '') }, v.kind === 'model' ? 'Model · ' + v.group : v.case)),
-        h('div', { class: 'body' }, h('b', null, v.name)));
-      cards.push({ v, cv }); grid.appendChild(card);
-    });
+    const section = (title, note, items) => {
+      if (!items.length) return null;
+      const grid = h('div', { class: 'grid gauto' });
+      items.forEach((v) => {
+        const cv = h('canvas', { width: 8, height: 10 });
+        const card = h('div', { class: 'vcard pick' + (C.viewIds.has(v.id) ? ' on' : ''), onclick: () => {
+          if (C.viewIds.has(v.id)) C.viewIds.delete(v.id); else C.viewIds.add(v.id);
+          card.classList.toggle('on', C.viewIds.has(v.id)); syncCount(); C.result = null;
+        } }, h('div', { class: 'pic checker' }, cv, h('span', { class: 'badge' + (v.kind === 'model' ? ' pink' : '') }, v.kind === 'model' ? v.group : v.case)),
+          h('div', { class: 'body' }, h('b', null, v.name)));
+        cards.push({ v, cv }); grid.appendChild(card);
+      });
+      return h('section', { class: 'stack s' }, h('div', { class: 'secthead' }, h('h3', null, title), h('span', { class: 'dim small' }, note)), grid);
+    };
+    const gal = all.filter((v) => v.kind !== 'model'), mod = all.filter((v) => v.kind === 'model');
+    const left = h('div', { class: 'stack big' },
+      section('Gallery views', gal.length + ' available', gal),
+      section('Phone models', mod.length + ' available · 13 Pro to 16 Pro use the gallery views', mod));
     const renderAll = () => {
       const mine = ++gen, slots = previewSlots(T), cache = new Map();
       let i = 0;
@@ -273,92 +428,237 @@
     const rig = T.rig;
     const bgIn = h('input', { type: 'color', value: C.bg || rig.bg.color || '#ffffff', oninput: (e) => { C.bg = e.target.value; C.result = null; renderAll(); } });
     const sw = (hex) => h('button', { class: 'sw' + (C.bg === hex ? ' on' : ''), title: hex, onclick: () => { C.bg = hex; C.result = null; UI.render(); } }, h('i', { style: { background: hex } }));
-    const side = h('div', { class: 'card stack m sticky' },
-      h('div', { class: 'row between' }, count, h('div', { class: 'row' },
+    const side = h('aside', { class: 'rail' },
+      h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'Selected'), count),
+      h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(all.map((v) => v.id)); UI.render(); } }, 'All'),
-        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(all.filter((v) => v.kind !== 'model').map((v) => v.id)); UI.render(); } }, 'Main only'))),
-      h('hr', { class: 'hr' }),
-      rig.bg.layers.length ? h('div', { class: 'stack s' }, h('h3', null, 'Background colour'),
-        h('div', { class: 'row' }, bgIn, C.palette.map(sw), h('button', { class: 'btn sm ghost', onclick: () => { C.bg = ''; UI.render(); } }, 'Mockup default')),
-        h('p', { class: 'small mute' }, 'Swatches are picked from the artwork.')) : h('p', { class: 'small mute' }, 'This mockup has no recolourable background.'),
-      rig.device.colors.length ? h('div', { class: 'stack s' }, h('h3', null, 'Phone colour'),
+        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(gal.map((v) => v.id)); UI.render(); } }, 'Gallery only'),
+        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(mod.map((v) => v.id)); UI.render(); } }, 'Models only')),
+      rig.bg.layers.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Background'),
+        h('div', { class: 'row wrap' }, bgIn, C.palette.map(sw), h('button', { class: 'btn sm ghost', onclick: () => { C.bg = ''; UI.render(); } }, 'Default'))) : null,
+      rig.device.colors.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Phone colour'),
         h('div', { class: 'chips' }, rig.device.colors.map((c) => h('button', { class: 'chip' + ((C.device || rig.device.selected) === c ? ' on' : ''), onclick: () => { C.device = c; C.result = null; UI.render(); } }, c)))) : null,
-      h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, nextBtn));
+      nxt);
     syncCount(); renderAll();
-    return h('div', { class: 'split' }, grid, side);
+    return h('div', { class: 'split wide-left' }, left, side);
   }
 
   // ---------------------------------------------------------- step 3
-  function detailsStep(T) {
-    const views = chosen(T), first = views[0];
-    const cv = h('canvas', { width: 8, height: 10 });
-    if (first) setTimeout(() => paint(cv, E.render(T.tpl, G.viewState(T, first, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: 360 / T.tpl.W })), 0);
-    const group = (title, hint, all, sel) => h('div', { class: 'card stack s' }, h('div', null, h('h2', null, title), hint ? h('p', { class: 'sub small', style: { marginTop: '4px' } }, hint) : null), UI.chipSet(all, sel, () => { C.result = null; }));
-    const t = C.title.trim();
-    const sh = sharpness(T);
-    return h('div', { class: 'split' },
-      h('div', { class: 'stack' },
-        group('Collection', '', S.vocab.groups, C.groups),
-        group('Design style', '', S.vocab.styles, C.styles),
-        group('Colours', '', S.vocab.colors, C.colors)),
-      h('div', { class: 'card stack m sticky' },
-        h('div', { class: 'shot checker', style: { maxWidth: '240px' } }, cv),
-        h('dl', { class: 'kv' },
-          h('dt', null, 'Name'), h('dd', null, h('b', null, t)),
-          h('dt', null, 'Search title'), h('dd', null, t + ' — Phone Case | GIRLHOOD Tough Case'),
-          h('dt', null, 'SKU'), h('dd', null, 'Next free number, set on publish'),
-          h('dt', null, 'Images'), h('dd', null, views.filter((v) => v.kind !== 'model').length + ' gallery, ' + views.filter((v) => v.kind === 'model').length + ' model'),
-          h('dt', null, 'First file'), h('dd', { class: 'mono' }, first ? G.fileBase(t, first, 0) + '.webp' : ''),
-          h('dt', null, 'Print file'), h('dd', null, sh ? sh.size.w + ' × ' + sh.size.h + ' px at ' + Math.round(sh.size.res) + ' dpi' : 'none')),
-        h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn pri', onclick: () => go(4) }, 'Review and publish'))));
+  function finishStep(T) {
+    const views = chosen(T);
+    if (!views.some((v) => v.id === C.pv)) C.pv = views[0] ? views[0].id : '';
+    const before = h('canvas', { width: 8, height: 10 }), after = h('canvas', { width: 8, height: 10 });
+    let raw = null, timer = 0;
+    const renderRaw = () => {
+      const v = views.filter((x) => x.id === C.pv)[0];
+      if (!v) return;
+      raw = E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: Math.min(1, 620 / T.tpl.W) });
+      paint(before, raw);
+      apply();
+    };
+    const apply = () => { if (raw) paint(after, E.adjOn(C.finalAdj) ? E.adjustCanvas(raw, C.finalAdj) : raw); };
+    const onChange = () => { C.result = null; clearTimeout(timer); timer = setTimeout(apply, 60); };
+    const left = h('div', { class: 'stack' },
+      h('div', { class: 'ba' },
+        h('figure', null, h('div', { class: 'shot checker' }, before), h('figcaption', null, 'Before')),
+        h('figure', null, h('div', { class: 'shot checker' }, after), h('figcaption', null, 'After'))),
+      views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; renderRaw(); }, 'in') : null);
+    const side = h('aside', { class: 'rail' },
+      h('div', { class: 'stack xs' }, h('h3', null, 'Final touches'), h('p', { class: 'dim small' }, 'Applied to every exported image, on top of the mockup.')),
+      adjustPanel(() => C.finalAdj, onChange),
+      h('button', { class: 'btn pri wide', onclick: () => go(4) }, 'Add the details'));
+    setTimeout(renderRaw, 0);
+    return h('div', { class: 'split wide-left' }, left, side);
   }
 
   // ---------------------------------------------------------- step 4
+  const VOCAB = { colors: 'Case colour', styles: 'Design style', groups: 'Collection' };
+  async function saveVocab(key, list) {
+    S.vocab[key] = list;
+    if (!S.online) return;
+    try { await G.api.put('/state/' + key, { value: list }); } catch (e) { toast('Could not save the list: ' + e.message, 'bad'); }
+  }
+  /* a chip set that can also add a new value to the shop-wide list */
+  function tagField(key, selected, onChange) {
+    const wrap = h('div', { class: 'chips' });
+    const draw = () => {
+      wrap.replaceChildren();
+      S.vocab[key].forEach((name) => {
+        const on = selected.indexOf(name) > -1;
+        const dot = key === 'colors' && C.colorHexes[name] ? h('i', { class: 'cdot', style: { background: C.colorHexes[name] } }) : null;
+        wrap.appendChild(h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), onclick: () => {
+          const i = selected.indexOf(name);
+          if (i > -1) selected.splice(i, 1); else selected.push(name);
+          onChange && onChange(); draw();
+        } }, dot, name));
+      });
+      wrap.appendChild(h('button', { type: 'button', class: 'chip add', onclick: () => addNew() }, '+ New'));
+    };
+    const addNew = () => UI.modal((close) => {
+      const name = h('input', { class: 'in', placeholder: VOCAB[key], autofocus: true });
+      const hex = h('input', { type: 'color', value: '#f3c6d5' });
+      const save = async () => {
+        const v = name.value.trim();
+        if (!v) return toast('Give it a name', 'bad');
+        if (S.vocab[key].indexOf(v) < 0) await saveVocab(key, S.vocab[key].concat([v]));
+        if (key === 'colors') C.colorHexes[v] = hex.value;
+        if (selected.indexOf(v) < 0) selected.push(v);
+        onChange && onChange(); draw(); close();
+      };
+      return h('div', { class: 'card stack m', style: { maxWidth: '420px' } },
+        h('h2', null, 'New ' + VOCAB[key].toLowerCase()),
+        field(VOCAB[key], name),
+        key === 'colors' ? field('Swatch', hex, 'Shown on the product page and in filters.') : null,
+        h('p', { class: 'dim small' }, 'Added to the shop-wide list, so the next product can use it too.'),
+        h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), h('button', { class: 'btn pri', onclick: save }, 'Add')));
+    });
+    draw();
+    return wrap;
+  }
+
+  function compatLine(T) {
+    const groups = G.sortedViews(T.rig).filter((v) => v.kind === 'model').map((v) => v.group);
+    const names = { '16-17': 'iPhone 16 and 17', '17p-18p': 'iPhone 17 Pro, 17 Pro Max, 18 Pro and 18 Pro Max', 'duo-1': 'iPhone Duo', 'duo-2': '', '16-17e': 'iPhone 16e and 17e', air: 'iPhone Air', '14-15-plus': 'iPhone 14 Plus and 15 Plus', '13-14-15': 'iPhone 13, 14 and 15', '11-12-pro': 'iPhone 11 Pro and 12 Pro', '11-12': 'iPhone 11 and 12' };
+    const out = [];
+    groups.forEach((g) => { const n = names[g]; if (n && out.indexOf(n) < 0) out.push(n); });
+    out.push('iPhone 13 Pro, 14 Pro, 15 Pro and 16 Pro');
+    return out;
+  }
+  function buildDescription(T) {
+    const t = C.title.trim() || 'This design';
+    const style = C.styles.length ? C.styles.join(', ').toLowerCase() : '';
+    const colour = C.colors.length ? C.colors.join(' and ').toLowerCase() : '';
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const p1 = esc(t) + ' is a' + (colour ? ' ' + esc(colour) : '') + ' phone case from GRLHOOD'
+      + (style ? ', built around ' + esc(style) + ' artwork' : '') + '. Printed edge to edge, then sealed so the design will not peel, fade or scratch off.';
+    const bullets = [
+      'Raised lip around the camera and the screen',
+      'Shock-absorbing sides with a hard, scratch-resistant back',
+      'Wireless-charging friendly, slim enough for a pocket',
+      'Printed to order in India, shipped free'
+    ];
+    const cases = ['Tough (Double Armoured) — the most protective', 'Snap — the slimmest', 'Gloss — a high-shine glass back', 'Clear — silicone, shows the phone colour'];
+    return '<p>' + p1 + '</p>'
+      + '<h3>Why it holds up</h3><ul>' + bullets.map((b) => '<li>' + b + '</li>').join('') + '</ul>'
+      + '<h3>Case types</h3><ul>' + cases.map((b) => '<li>' + b + '</li>').join('') + '</ul>'
+      + '<h3>Phones it fits</h3><p>' + compatLine(T).map(esc).join(' · ') + '.</p>'
+      + '<p>Part of the GRL&reg; drop' + (C.groups.length ? ' — ' + esc(C.groups.join(', ')) : '') + '. Free shipping across India, easy replacement if anything arrives wrong.</p>';
+  }
+  function autoSeoTitle() {
+    const t = C.title.trim();
+    return (t + ' Phone Case — GRLHOOD' + (C.styles[0] ? ' ' + C.styles[0] : '')).slice(0, 60);
+  }
+  function autoSeoDesc() {
+    const t = C.title.trim();
+    const style = C.styles.length ? C.styles.join(', ').toLowerCase() + ' ' : '';
+    return (t + ' — a ' + style + 'phone case for iPhone 11 to 18 Pro Max. Tough, Snap, Gloss and Clear. From ₹649, free shipping across India.').slice(0, 155);
+  }
+  const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+  function detailsStep(T) {
+    const views = chosen(T), first = views[0];
+    const cv = h('canvas', { width: 8, height: 10 });
+    if (first) setTimeout(() => {
+      let c = E.render(T.tpl, G.viewState(T, first, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: 360 / T.tpl.W });
+      if (E.adjOn(C.finalAdj)) c = E.adjustCanvas(c, C.finalAdj);
+      paint(cv, c);
+    }, 0);
+    const t = C.title.trim();
+    if (!C.handle) C.handle = slugify(t) + '-phone-case';
+    if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); }
+    if (!C.descTouched) C.descriptionHtml = buildDescription(T);
+
+    const seoTitleIn = h('input', { class: 'in', value: C.seoTitle, oninput: (e) => { C.seoTitle = e.target.value; C.seoTouched = true; count1(); } });
+    const seoDescIn = h('textarea', { class: 'in area', rows: '3', oninput: (e) => { C.seoDescription = e.target.value; C.seoTouched = true; count2(); } });
+    seoDescIn.value = C.seoDescription;
+    const c1 = h('small', { class: 'cnt' }), c2 = h('small', { class: 'cnt' });
+    const count1 = () => { const n = C.seoTitle.length; c1.textContent = n + ' / 60'; c1.className = 'cnt ' + (n > 60 ? 'bad' : n < 35 ? 'warn' : 'ok'); };
+    const count2 = () => { const n = C.seoDescription.length; c2.textContent = n + ' / 155'; c2.className = 'cnt ' + (n > 155 ? 'bad' : n < 70 ? 'warn' : 'ok'); };
+    count1(); count2();
+    const descIn = h('textarea', { class: 'in area mono', rows: '10', oninput: (e) => { C.descriptionHtml = e.target.value; C.descTouched = true; } });
+    descIn.value = C.descriptionHtml;
+    const handleIn = h('input', { class: 'in mono', value: C.handle, oninput: (e) => { C.handle = slugify(e.target.value); } });
+
+    const redraw = () => { C.result = null; };
+    const left = h('div', { class: 'stack big' },
+      h('section', { class: 'stack m' },
+        h('div', { class: 'secthead' }, h('h3', null, 'Tags & collections'), h('span', { class: 'dim small' }, 'These drive the storefront filters')),
+        field('Case colour', tagField('colors', C.colors, () => { redraw(); if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } }), 'The colour tag the Clear / colour filter reads.'),
+        field('Design style', tagField('styles', C.styles, () => { redraw(); if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } })),
+        field('Collection', tagField('groups', C.groups, () => { redraw(); if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } })),
+        field('Extra tags', h('input', { class: 'in', placeholder: 'comma separated, optional', value: C.tags.join(', '), oninput: (e) => { C.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } }), 'Added to the product on top of the colour tag.')),
+      h('section', { class: 'stack m' },
+        h('div', { class: 'secthead' }, h('h3', null, 'Search engine'), h('span', { class: 'dim small' }, 'What Google shows and indexes')),
+        h('div', { class: 'serp' },
+          h('div', { class: 'serp-url' }, 'grlhood.in › products › ' + (C.handle || '…')),
+          h('div', { class: 'serp-title' }, C.seoTitle || autoSeoTitle()),
+          h('div', { class: 'serp-desc' }, C.seoDescription || autoSeoDesc())),
+        h('label', { class: 'field' }, h('span', { class: 'row between' }, 'Page title', c1), seoTitleIn),
+        h('label', { class: 'field' }, h('span', { class: 'row between' }, 'Meta description', c2), seoDescIn),
+        field('URL', handleIn, 'grlhood.in/products/<this>'),
+        field('Description shown on the page', descIn, 'HTML. Written from the name, style and colour; edit it freely.'),
+        h('div', { class: 'row wrap' },
+          h('button', { class: 'btn sm ghost', onclick: () => { C.descTouched = false; C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; toast('Description rewritten', 'ok'); } }, 'Rewrite description'),
+          h('button', { class: 'btn sm ghost', onclick: () => { C.seoTouched = false; C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } }, 'Rewrite title & meta'))));
+
+    const sh = sharpness(T);
+    const side = h('aside', { class: 'rail' },
+      h('div', { class: 'shot checker', style: { maxWidth: '220px' } }, cv),
+      h('dl', { class: 'kv' },
+        h('dt', null, 'Name'), h('dd', null, h('b', null, t)),
+        h('dt', null, 'SKU'), h('dd', null, 'Next free number'),
+        h('dt', null, 'Images'), h('dd', null, views.filter((v) => v.kind !== 'model').length + ' gallery · ' + views.filter((v) => v.kind === 'model').length + ' model'),
+        h('dt', null, 'First file'), h('dd', { class: 'mono' }, first ? G.fileBase(t, first, 0) + '.webp' : ''),
+        h('dt', null, 'Print file'), h('dd', null, sh ? sh.size.w + ' × ' + sh.size.h + ' at ' + Math.round(sh.size.res) + ' dpi' : 'none')),
+      field('Publish as', seg([['DRAFT', 'Draft'], ['ACTIVE', 'Live']], C.status, (v) => { C.status = v; })),
+      h('button', { class: 'btn pri wide', onclick: () => go(5) }, 'Review and publish'));
+    return h('div', { class: 'split wide-left' }, left, side);
+  }
+
+  // ---------------------------------------------------------- step 5
   function publishStep(T) {
     const views = chosen(T);
-    const plan = h('div', { class: 'plan' });
+    const plan = h('ol', { class: 'plan' });
     const mark = { run: '…', done: '✓', fail: '!', skip: '–' };
     const drawPlan = () => plan.replaceChildren(...G.STEPS.map(([id, label], i) => {
       const st = C.plan[id] || {};
-      return h('div', { class: 'st ' + (st.state || '') }, h('i', null, mark[st.state] || String(i + 1)), h('div', null, h('b', null, label), st.msg ? h('small', null, st.msg) : null));
+      return h('li', { class: 'st ' + (st.state || '') }, h('i', null, mark[st.state] || String(i + 1)), h('div', null, h('b', null, label), st.msg ? h('small', null, st.msg) : null));
     }));
     drawPlan();
     const on = (id, state, msg) => { C.plan[id] = { state, msg }; drawPlan(); };
-    const side = h('div', { class: 'stack m sticky' });
+    const side = h('aside', { class: 'rail' });
     const drawSide = () => {
       const r = C.result, noMain = !views.some((v) => v.kind !== 'model');
       const kids = [];
       if (r) {
-        kids.push(h('div', { class: 'card stack m' },
-          h('div', { class: 'row between' }, h('h2', null, 'Draft is in Shopify'), h('span', { class: 'badge ok' }, 'SKU ' + r.sku)),
-          h('p', { class: 'sub small' }, r.images.length + ' images attached.'),
+        kids.push(h('div', { class: 'stack m' },
+          h('div', { class: 'row between' }, h('h3', null, 'In Shopify'), h('span', { class: 'badge ok' }, 'SKU ' + r.sku)),
+          h('p', { class: 'dim small' }, r.images.length + ' images attached' + (r.handle ? ' · /products/' + r.handle : '')),
           r.warnings.length ? h('div', { class: 'note' }, h('div', null, h('b', null, 'Check these: '), r.warnings.map((w) => h('div', null, w)))) : null,
-          h('div', { class: 'row' }, h('a', { class: 'btn pri', href: r.admin, target: '_blank', rel: 'noopener' }, 'Open in Shopify'),
+          h('div', { class: 'row wrap' }, h('a', { class: 'btn pri', href: r.admin, target: '_blank', rel: 'noopener' }, 'Open in Shopify'),
             h('button', { class: 'btn', onclick: () => { C = fresh(); UI.render(); } }, 'New product'))));
       } else {
-        kids.push(h('div', { class: 'card stack m' },
-          h('h2', null, C.title.trim()),
-          h('p', { class: 'sub small' }, views.length + ' images · saved as a draft'),
+        kids.push(h('div', { class: 'stack m' },
+          h('h3', null, C.title.trim()),
+          h('p', { class: 'dim small' }, views.length + ' images · ' + (C.status === 'ACTIVE' ? 'published live' : 'saved as a draft')),
           !S.online ? h('div', { class: 'note' }, 'Server not connected. Publishing is off.') : null,
           noMain ? h('div', { class: 'note' }, 'Pick at least one gallery view.') : null,
           C.error ? h('div', { class: 'note bad' }, h('div', null, h('b', null, 'Stopped: '), C.error, C.partial ? h('div', { style: { marginTop: '6px' } }, 'A draft product was already created. ', h('a', { href: C.partial, target: '_blank', rel: 'noopener' }, 'Open it in Shopify'), ' and delete it before trying again.') : null)) : null,
-          h('div', { class: 'row' },
-            h('button', { class: 'btn pri', disabled: !S.online || C.running || noMain, onclick: run }, C.running ? 'Publishing…' : 'Publish as draft'),
-            h('button', { class: 'btn', disabled: C.running, onclick: downloadOnly }, icon('down'), 'Download the images'))));
+          h('button', { class: 'btn pri wide', disabled: !S.online || C.running || noMain, onclick: run }, C.running ? 'Publishing…' : 'Publish'),
+          h('button', { class: 'btn wide', disabled: C.running, onclick: downloadOnly }, icon('down'), 'Download the images')));
       }
       side.replaceChildren(...kids);
     };
     async function run() {
       C.running = true; C.error = ''; C.partial = ''; C.plan = {}; drawPlan(); drawSide();
-      let res = null;
       try {
-        res = await G.publish(T, draft(), views, S.status, (id, state, msg) => { on(id, state, msg); });
-        C.result = res;
-        toast('"' + C.title.trim() + '" is in Shopify as a draft', 'ok');
+        C.result = await G.publish(T, draft(), views, S.status, (id, state, msg) => { on(id, state, msg); });
+        toast('"' + C.title.trim() + '" is in Shopify', 'ok');
       } catch (e) {
         C.error = e.message;
-        const created = C.plan.product && C.plan.product.state === 'done';
-        if (created) { try { const list = await G.api.get('/products?q=' + encodeURIComponent('title:"' + C.title.trim().replace(/"/g, '') + '" status:draft')); C.partial = list.products[0] ? list.products[0].admin : ''; } catch (x) { C.partial = ''; } }
+        if (C.plan.product && C.plan.product.state === 'done') {
+          try { const list = await G.api.get('/products?q=' + encodeURIComponent('title:"' + C.title.trim().replace(/"/g, '') + '" status:draft')); C.partial = list.products[0] ? list.products[0].admin : ''; } catch (x) { C.partial = ''; }
+        }
         toast(e.message, 'bad');
       }
       C.running = false; drawSide();
@@ -377,13 +677,13 @@
       } catch (e) { bar.done(); toast(e.message, 'bad'); }
     }
     drawSide();
-    return h('div', { class: 'split' }, h('div', { class: 'card' }, h('h2', { style: { marginBottom: '8px' } }, 'What happens'), plan), side);
+    return h('div', { class: 'split wide-left' }, h('div', { class: 'stack m' }, h('h3', null, 'What happens'), plan), side);
   }
 
   // --------------------------------------------------------------- tab
   function go(i) {
     if (C.running) return;
-    if (i > 0 && !ready()) return toast(!C.art ? 'Drop an artwork first' : 'Give the product a name', 'bad');
+    if (i > 0 && !ready()) return toast(!liveLayers().length ? 'Add an image first' : 'Give the product a name', 'bad');
     C.step = i; gen++; UI.render(); window.scrollTo(0, 0);
   }
   UI.views.create = function () {
@@ -392,10 +692,10 @@
       h('div', { class: 'empty' }, h('b', null, 'Import a mockup first'), h('span', null, 'Products are rendered from a mockup. It takes one Photoshop export.'), h('button', { class: 'btn pri', onclick: () => UI.go('mockups') }, 'Go to Mockups')));
     if (C.step > 0 && !ready()) C.step = 0;
     gen++;
-    const steps = h('div', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) }, h('i', null, i < C.step ? '✓' : String(i + 1)), name)));
-    const body = [artStep, placeStep, viewsStep, detailsStep, publishStep][C.step](T);
-    return page('Create', '',
-      C.art ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); UI.render(); } } }, 'Start over') : null,
+    const steps = h('nav', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) }, h('i', null, i < C.step ? '✓' : String(i + 1)), name)));
+    const body = [artStep, designStep, viewsStep, finishStep, detailsStep, publishStep][C.step](T);
+    return page('Case Creator', '',
+      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); UI.render(); } } }, 'Start over') : null,
       steps, body);
   };
   const prevChange = UI.onTemplateChange;

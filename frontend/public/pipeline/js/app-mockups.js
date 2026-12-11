@@ -35,6 +35,7 @@
       ondragleave: () => el.classList.remove('over'),
       ondrop: async (e) => { e.preventDefault(); e.stopPropagation(); el.classList.remove('over'); const files = await UI.readDrop(e.dataTransfer); if (files.size) onFiles(files); }
     }, h('b', null, title), sub, input);
+    if (o.small) el.classList.add('sm');
     return el;
   };
   /* runs render jobs one per frame so a long grid never freezes the page */
