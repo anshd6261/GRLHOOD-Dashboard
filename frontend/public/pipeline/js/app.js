@@ -220,7 +220,7 @@
     const slots = rig ? G.slotKeys(rig).length : 0;
     const mcfg = (S.cloud && S.cloud.models) || null;
     const mcount = mcfg ? (mcfg.remove || []).length + (mcfg.new || []).length + (mcfg.low || []).length + Object.keys(mcfg.add || {}).reduce((a, k) => a + (mcfg.add[k] || []).length, 0) : 0;
-    const stepBtn = (n, cls, title, desc, tab) => h('button', { type: 'button', class: cls, onclick: () => go(tab) }, h('span', { class: 'n' }, h('i'), 'Step ' + n), h('b', null, title), h('span', { class: 'd' }, desc));
+    const stepBtn = (n, cls, title, desc, tab) => h('button', { type: 'button', class: 'st ' + cls, onclick: () => go(tab) }, h('span', { class: 'd' }, 'Step ' + n), h('b', null, title), h('span', null, desc));
     const flow = h('div', { class: 'flow' },
       stepBtn(1, T ? 'done' : 'todo', 'Mockup', T ? T.rec.name + ' · ' + onViews + ' views' : 'Extract your PSD and import it', 'mockups'),
       stepBtn(2, T ? 'todo' : '', 'Design', 'Drop an artwork, place it on the case', 'create'),
@@ -228,16 +228,24 @@
       stepBtn(4, mcount ? 'done' : '', 'Storefront', mcount ? mcount + ' model changes live' : 'Phone models and tags on grlhood.in', 'models'));
     const stat = (n, label) => h('div', { class: 'card stat' }, h('b', null, n), h('span', null, label));
     const feed = h('div', { class: 'feed' });
-    const items = G.log.list().slice(0, 12);
-    items.forEach((i) => feed.appendChild(h('div', null, h('time', null, ago(i.t)), h('span', null, i.text))));
-    if (!items.length) feed.appendChild(h('div', null, h('span', { class: 'mute' }, 'Nothing yet. Imports, publishes and model changes show up here.')));
-    return page('Pipeline', '',
+    const items = G.log.list().slice(0, 8);
+    items.forEach((i) => feed.appendChild(h('div', { class: 'ln' }, i.text, h('span', null, ago(i.t)))));
+    if (!items.length) feed.appendChild(h('div', { class: 'ln mute' }, 'Nothing yet. Imports, publishes and model changes show up here.'));
+    return page('Pipeline', T ? T.rec.name + ' is loaded. Design a case, or send the next drop to the storefront.' : 'Start by importing a mockup exported from Photoshop.',
       h('button', { class: 'btn pri', onclick: () => go(T ? 'create' : 'mockups') }, icon('create'), T ? 'New product' : 'Import a mockup'),
-      h('div', { class: 'stack' },
+      h('div', { class: 'stack big' },
         !S.online ? h('div', { class: 'note' }, S.authFail ? 'Passcode needed. Open Settings.' : 'Local mode. Publishing is off.') : null,
         flow,
         h('div', { class: 'grid g4' }, stat(S.templates.length, 'Mockups on this device'), stat(onViews, 'Views in the active mockup'), stat(slots, 'Design slots'), stat(mcount, 'Storefront model changes')),
-        h('div', { class: 'card' }, h('h2', null, 'Recent activity'), h('div', { style: { marginTop: '12px' } }, feed))));
+        h('div', { class: 'split' },
+          h('div', { class: 'card' }, h('h2', null, 'Recent activity'), h('p', { class: 'sub' }, 'The last few things this device did.'), feed),
+          h('div', { class: 'rail' },
+            h('div', { class: 'card flat stack s' },
+              h('h3', null, 'Where things live'),
+              h('div', { class: 'kv' },
+                h('div', { class: 'ln' }, h('span', null, 'Mockups'), h('b', null, 'This device + Shopify Files')),
+                h('div', { class: 'ln' }, h('span', null, 'Print files'), h('b', null, 'Dropbox')),
+                h('div', { class: 'ln' }, h('span', null, 'Model changes'), h('b', null, 'Shop metafield'))))))));
   };
 
   // ---------------------------------------------------------- settings
@@ -246,18 +254,19 @@
     const inp = (key, type, extra) => h('input', Object.assign({ class: 'in', type: type || 'text', value: s[key] === undefined ? '' : s[key], onchange: (e) => { G.settings.set({ [key]: type === 'number' ? Number(e.target.value) : e.target.value.trim() }); } }, extra));
     const state = h('span', { class: 'badge ' + (S.online ? 'ok' : 'warn') }, S.online ? 'Connected · ' + S.status.shop : (S.authFail ? 'Wrong passcode' : 'Not connected'));
     const test = h('button', { class: 'btn', onclick: async () => { test.disabled = true; await connect(); await pushSettings(true); render(); toast(S.online ? 'Connected to ' + S.status.shop : (S.err || 'Not connected'), S.online ? 'ok' : 'bad'); } }, 'Connect');
-    const conn = h('div', { class: 'card stack m' },
+    const conn = h('div', { class: 'card stack s' },
       h('div', { class: 'row between' }, h('h2', null, 'Connection'), state),
-      h('div', { class: 'grid g2' },
+      h('div', { class: 'stack s' },
         field('Server address', inp('apiBase', 'text', { placeholder: 'Leave empty to use this site' }), ''),
         field('Passcode', inp('passcode', 'password', { placeholder: 'Pipeline passcode', autocomplete: 'off' }), '')),
-      h('div', { class: 'row' }, test,
+      h('div', { class: 'row wrap' }, test,
         S.online ? h('span', { class: 'badge ' + (S.status.dropbox ? 'ok' : '') }, 'Dropbox ' + (S.status.dropbox ? 'ready' : S.status.dropboxLocked ? 'locked' : 'not set up')) : null,
         S.online ? h('span', { class: 'badge ' + (S.status.nbe ? 'ok' : '') }, 'NBE ' + (S.status.nbe ? 'ready' : 'not set up')) : null),
       S.online && S.status.defaultPasscode ? h('div', { class: 'note' }, 'Default passcode in use. Dropbox is off until PIPELINE_KEY is set.') : null);
 
-    const defaults = h('div', { class: 'card stack m' },
+    const defaults = h('div', { class: 'card stack s' },
       h('h2', null, 'Pipeline defaults'),
+      h('p', { class: 'sub' }, 'What every new product starts from.'),
       h('div', { class: 'grid g2' },
         field('Template product handle', inp('templateHandle'), ''),
         field('Background layer name', inp('bgLayer'), ''),
@@ -275,19 +284,21 @@
       const chips = h('div', { class: 'chips' });
       const draw = () => {
         chips.replaceChildren();
-        list.forEach((n, i) => chips.appendChild(h('span', { class: 'chip' }, n, h('button', { class: 'x', style: { border: 0, background: 'none', padding: 0 }, title: 'Remove', onclick: () => { list.splice(i, 1); draw(); } }, '×'))));
+        list.forEach((n, i) => chips.appendChild(h('span', { class: 'chip sm' }, n,
+          h('button', { class: 'ibtn xbtn', title: 'Remove', onclick: () => { list.splice(i, 1); draw(); } }, icon('x')))));
       };
       draw();
-      const addIn = h('input', { class: 'in sm', placeholder: 'Add…', style: { maxWidth: '200px' }, onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { list.push(e.target.value.trim()); e.target.value = ''; draw(); } } });
+      const addIn = h('input', { class: 'in sm', placeholder: 'Add…', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { list.push(e.target.value.trim()); e.target.value = ''; draw(); } } });
       const save = h('button', { class: 'btn sm', disabled: !S.online, onclick: async () => {
         try { await G.api.put('/state/' + key, { value: list }); S.vocab[key] = list.slice(); toast(title + ' saved', 'ok'); } catch (e) { toast(e.message, 'bad'); }
       } }, 'Save');
-      return h('div', { class: 'card stack s' }, h('div', { class: 'row between' }, h('h2', null, title), h('div', { class: 'row' }, addIn, save)), hint ? h('p', { class: 'small mute' }, hint) : null, chips);
+      return h('div', { class: 'card stack s' }, h('h3', null, title), hint ? h('p', { class: 'sub' }, hint) : null, chips,
+        h('div', { class: 'row' }, addIn, save));
     };
 
-    const tools = h('div', { class: 'card stack m' },
+    const tools = h('div', { class: 'card stack s' },
       h('h2', null, 'Tools'),
-      h('div', { class: 'row' },
+      h('div', { class: 'row wrap' },
         h('a', { class: 'btn', href: 'extract/grlhood-extract.jsx', download: 'grlhood-extract.jsx' }, icon('down'), 'Photoshop extract script'),
         h('button', { class: 'btn danger', onclick: async () => {
           if (!confirm('Remove every mockup stored on this device? Mockups saved to the cloud stay there.')) return;
@@ -296,11 +307,16 @@
         } }, 'Clear this device')),
       null);
 
-    return page('Settings', '', null,
-      h('div', { class: 'stack' }, conn, defaults,
-        vocabCard('groups', 'Collections', ''),
-        vocabCard('styles', 'Design styles', ''),
-        vocabCard('colors', 'Case colours', ''), tools));
+    return page('Settings', 'Where this device talks to Shopify, and the words the storefront filters by.', null,
+      h('div', { class: 'stack big' },
+        h('div', { class: 'grid g2' }, conn, tools),
+        defaults,
+        h('div', { class: 'stack s' },
+          h('div', { class: 'secthead' }, h('h3', null, 'Storefront vocabulary'), h('span', { class: 'sub' }, 'Shared by every device')),
+          h('div', { class: 'gauto', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' } },
+            vocabCard('groups', 'Collections', 'Collection filter on grlhood.in'),
+            vocabCard('styles', 'Design styles', 'Design style filter'),
+            vocabCard('colors', 'Case colours', 'Colour filter and swatches')))));
   };
   async function pushSettings(quiet) {
     if (!S.online) return;

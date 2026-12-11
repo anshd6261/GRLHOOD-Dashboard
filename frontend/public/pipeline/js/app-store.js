@@ -137,10 +137,10 @@
     return h('div', { class: 'card stack m' },
       h('div', { class: 'row between' }, h('h2', null, 'One-time: redo the 17 Pro / 18 Pro and Duo images'), h('span', { class: 'badge warn' }, 'Remove after use')),
       h('p', { class: 'sub small' }, 'Swaps each image in place.' + (P.loaded ? ' ' + n + ' product' + (n === 1 ? '' : 's') + '.' : '')),
-      h('div', { class: 'row' },
+      h('div', { class: 'row wrap' },
         h('button', { class: 'btn pri', disabled: !have.length || REDO.running, onclick: () => { if (confirm('Replace the 17 Pro / 18 Pro and Duo images on every product that has them? The current images are overwritten.')) redoOldModelImages(null); } }, 'Replace them now'),
         !have.length ? h('span', { class: 'small mute' }, 'Open the main mockup first (Mockups tab).') : null),
-      UI.dropZone('Or drop print files', h('span', null, 'Matched by the SKU in the file name'), (files) => { if (confirm('Replace the model images of the products these print files belong to?')) redoOldModelImages(files); }, { accept: 'image/*' }),
+      UI.dropZone('Or drop print files', h('span', null, 'Matched by the SKU in the file name'), (files) => { if (confirm('Replace the model images of the products these print files belong to?')) redoOldModelImages(files); }, { accept: 'image/*', small: true }),
       r ? h('div', { class: 'stack s' },
         h('div', { class: 'note ' + (r.noFile.length || r.failed.length ? 'bad' : 'ok') }, r.images + ' image' + (r.images === 1 ? '' : 's') + ' replaced.' + (r.dropbox ? '' : ' Dropbox was not available.')),
         lines('Done', r.done, 'mute'), lines('No print file found', r.noFile, ''), lines('Failed', r.failed, '')) : null);

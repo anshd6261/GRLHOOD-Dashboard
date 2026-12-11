@@ -121,7 +121,8 @@ npm start            # Production
 ## GRLHOOD Pipeline (replaces the Photoshop UXP plugin)
 A website that manages GRLHOOD products without Photoshop being open. Photoshop is only used once per mockup, to run the extract script.
 
-- **Site**: static vanilla JS in `frontend/public/pipeline/` (served at `/pipeline/` by Express and by the Vite build). Tabs: Home, Create, Products, Mockups, Models, Settings. Dark mode, Inter, pink accent `#f3c6d5`.
+- **Site**: static vanilla JS in `frontend/public/pipeline/` (served at `/pipeline/` by Express and by the Vite build). Tabs: Home, Create, Products, Mockups, Models, Settings.
+  - **Look ("Soft Studio")**: floating glass panels on a warm-dark ground, 22px clear of all four window edges; sidebar and content are separate rounded panels. Radii 34 (panels) / 26 (cards) / 20 (inputs) / pill (buttons, chips, segmented, steps). SF Pro Display first, Inter as the web fallback. One accent, pink `#f3c6d5`, on primary buttons, selected chips, the active step and the active nav icon. Body 17px, page titles 36-48px. Content is capped at 1140px and laid out as a bento of right-sized cards — never a full-width bar with a little content in the corner. A dot inside a pill sits the same distance from the left, top and bottom.
   - `js/engine.js` canvas compositor (layers, blend modes, masks, clipping, effects, smart-object placement)
   - `js/store.js` settings, IndexedDB library, cloud sync, rendering, publish steps
   - `js/app*.js` the UI, one file per group of tabs

@@ -358,15 +358,15 @@
     drawPanel();
 
     const right = h('aside', { class: 'rail' },
-      h('div', { class: 'shot checker' }, pv),
+      h('div', { class: 'pic checker' }, pv),
       views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; drawPreview(); }, 'in sm') : null,
       keys.length > 1 ? h('div', { class: 'row between' },
         seg(keys.map((k) => [k, T.rig.slots[k].role === 'primary' ? 'Main' : 'Second']), C.slot, (k) => { C.slot = k; UI.render(); }),
         h('label', { class: 'row small', style: { gap: '8px', cursor: 'pointer' } },
           (() => { const t = h('button', { class: 'tog' + (C.link ? ' on' : ''), onclick: () => { C.link = !C.link; t.classList.toggle('on', C.link); if (C.link) changed(); } }); return t; })(), 'Same on both')) : null,
-      h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Layers'), layerRows,
+      h('div', { class: 'card flat stack s' }, h('span', { class: 'lab' }, 'Layers'), layerRows,
         UI.dropZone('Add image', h('span', null, 'drop or click'), addArt, { accept: 'image/*', multiple: true, small: true })),
-      h('div', { class: 'stack m' }, panelTabs, panelBody),
+      h('div', { class: 'card flat stack s' }, panelTabs, panelBody),
       h('button', { class: 'btn pri wide', onclick: () => go(2) }, 'Choose the views'));
 
     const mine = ++gen;
@@ -374,7 +374,7 @@
     /* the stage is as big as the shorter of the column and the window allows */
     const fitStage = () => {
       const ar = size.w / size.h;
-      stage.style.maxWidth = Math.round(Math.max(260, Math.min(620, (window.innerHeight - 250) * ar))) + 'px';
+      stage.style.maxWidth = Math.round(Math.max(240, Math.min(560, (window.innerHeight - 350) * ar))) + 'px';
     };
     const onResize = () => { if (!document.body.contains(stage)) return window.removeEventListener('resize', onResize); fitStage(); drawStage(); };
     window.addEventListener('resize', onResize);
@@ -581,14 +581,14 @@
 
     const redraw = () => { C.result = null; };
     const left = h('div', { class: 'stack big' },
-      h('section', { class: 'stack m' },
-        h('div', { class: 'secthead' }, h('h3', null, 'Tags & collections'), h('span', { class: 'dim small' }, 'These drive the storefront filters')),
+      h('section', { class: 'card stack' },
+        h('div', { class: 'secthead' }, h('h3', null, 'Tags & collections'), h('span', { class: 'sub' }, 'These drive the storefront filters')),
         field('Case colour', tagField('colors', C.colors, () => { redraw(); if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } }), 'The colour tag the Clear / colour filter reads.'),
         field('Design style', tagField('styles', C.styles, () => { redraw(); if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } })),
         field('Collection', tagField('groups', C.groups, () => { redraw(); if (!C.descTouched) { C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; } })),
         field('Extra tags', h('input', { class: 'in', placeholder: 'comma separated, optional', value: C.tags.join(', '), oninput: (e) => { C.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } }), 'Added to the product on top of the colour tag.')),
-      h('section', { class: 'stack m' },
-        h('div', { class: 'secthead' }, h('h3', null, 'Search engine'), h('span', { class: 'dim small' }, 'What Google shows and indexes')),
+      h('section', { class: 'card stack' },
+        h('div', { class: 'secthead' }, h('h3', null, 'Search engine'), h('span', { class: 'sub' }, 'What Google shows and indexes')),
         h('div', { class: 'serp' },
           h('div', { class: 'serp-url' }, 'grlhood.in › products › ' + (C.handle || '…')),
           h('div', { class: 'serp-title' }, C.seoTitle || autoSeoTitle()),
@@ -603,15 +603,17 @@
 
     const sh = sharpness(T);
     const side = h('aside', { class: 'rail' },
-      h('div', { class: 'shot checker', style: { maxWidth: '220px' } }, cv),
-      h('dl', { class: 'kv' },
-        h('dt', null, 'Name'), h('dd', null, h('b', null, t)),
-        h('dt', null, 'SKU'), h('dd', null, 'Next free number'),
-        h('dt', null, 'Images'), h('dd', null, views.filter((v) => v.kind !== 'model').length + ' gallery · ' + views.filter((v) => v.kind === 'model').length + ' model'),
-        h('dt', null, 'First file'), h('dd', { class: 'mono' }, first ? G.fileBase(t, first, 0) + '.webp' : ''),
-        h('dt', null, 'Print file'), h('dd', null, sh ? sh.size.w + ' × ' + sh.size.h + ' at ' + Math.round(sh.size.res) + ' dpi' : 'none')),
-      field('Publish as', seg([['DRAFT', 'Draft'], ['ACTIVE', 'Live']], C.status, (v) => { C.status = v; })),
-      h('button', { class: 'btn pri wide', onclick: () => go(5) }, 'Review and publish'));
+      h('div', { class: 'card flat stack s' },
+        h('div', { class: 'pic' }, cv),
+        h('div', { class: 'kv' },
+          h('div', { class: 'ln' }, h('span', null, 'Name'), h('b', null, t)),
+          h('div', { class: 'ln' }, h('span', null, 'SKU'), h('b', null, 'Next free number')),
+          h('div', { class: 'ln' }, h('span', null, 'Images'), h('b', null, views.filter((v) => v.kind !== 'model').length + ' gallery · ' + views.filter((v) => v.kind === 'model').length + ' model')),
+          h('div', { class: 'ln' }, h('span', null, 'Print file'), h('b', null, sh ? sh.size.w + ' × ' + sh.size.h + ' at ' + Math.round(sh.size.res) + ' dpi' : 'none')),
+          h('div', { class: 'ln' }, h('span', null, 'First file'), h('b', { class: 'mono' }, first ? G.fileBase(t, first, 0) + '.webp' : '')))),
+      h('div', { class: 'card flat stack s' },
+        field('Publish as', seg([['DRAFT', 'Draft'], ['ACTIVE', 'Live']], C.status, (v) => { C.status = v; })),
+        h('button', { class: 'btn pri wide', onclick: () => go(5) }, 'Review and publish')));
     return h('div', { class: 'split wide-left' }, left, side);
   }
 
@@ -622,7 +624,7 @@
     const mark = { run: '…', done: '✓', fail: '!', skip: '–' };
     const drawPlan = () => plan.replaceChildren(...G.STEPS.map(([id, label], i) => {
       const st = C.plan[id] || {};
-      return h('li', { class: 'st ' + (st.state || '') }, h('i', null, mark[st.state] || String(i + 1)), h('div', null, h('b', null, label), st.msg ? h('small', null, st.msg) : null));
+      return h('li', { class: st.state || '' }, h('span', { class: 's' }, st.state === 'done' ? UI.icon('check') : (mark[st.state] || String(i + 1))), h('b', null, label), h('span', { class: 'm' }, st.msg || ''));
     }));
     drawPlan();
     const on = (id, state, msg) => { C.plan[id] = { state, msg }; drawPlan(); };
@@ -631,14 +633,14 @@
       const r = C.result, noMain = !views.some((v) => v.kind !== 'model');
       const kids = [];
       if (r) {
-        kids.push(h('div', { class: 'stack m' },
+        kids.push(h('div', { class: 'card flat stack s' },
           h('div', { class: 'row between' }, h('h3', null, 'In Shopify'), h('span', { class: 'badge ok' }, 'SKU ' + r.sku)),
           h('p', { class: 'dim small' }, r.images.length + ' images attached' + (r.handle ? ' · /products/' + r.handle : '')),
           r.warnings.length ? h('div', { class: 'note' }, h('div', null, h('b', null, 'Check these: '), r.warnings.map((w) => h('div', null, w)))) : null,
           h('div', { class: 'row wrap' }, h('a', { class: 'btn pri', href: r.admin, target: '_blank', rel: 'noopener' }, 'Open in Shopify'),
             h('button', { class: 'btn', onclick: () => { C = fresh(); UI.render(); } }, 'New product'))));
       } else {
-        kids.push(h('div', { class: 'stack m' },
+        kids.push(h('div', { class: 'card flat stack s' },
           h('h3', null, C.title.trim()),
           h('p', { class: 'dim small' }, views.length + ' images · ' + (C.status === 'ACTIVE' ? 'published live' : 'saved as a draft')),
           !S.online ? h('div', { class: 'note' }, 'Server not connected. Publishing is off.') : null,
@@ -692,9 +694,10 @@
       h('div', { class: 'empty' }, h('b', null, 'Import a mockup first'), h('span', null, 'Products are rendered from a mockup. It takes one Photoshop export.'), h('button', { class: 'btn pri', onclick: () => UI.go('mockups') }, 'Go to Mockups')));
     if (C.step > 0 && !ready()) C.step = 0;
     gen++;
-    const steps = h('nav', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) }, h('i', null, i < C.step ? '✓' : String(i + 1)), name)));
+    const steps = h('nav', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) },
+      h('span', { class: 'n' }, i < C.step ? UI.icon('check') : String(i + 1)), name)));
     const body = [artStep, designStep, viewsStep, finishStep, detailsStep, publishStep][C.step](T);
-    return page('Case Creator', '',
+    return page('Case Creator', C.title ? C.title : 'One artwork in, a full product out.',
       C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); UI.render(); } } }, 'Start over') : null,
       steps, body);
   };

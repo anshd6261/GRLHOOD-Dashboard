@@ -383,13 +383,7 @@
     const tabs = h('div', { class: 'tabs' }, [['views', 'Views'], ['layers', 'Layers'], ['slots', 'Slots & colours'], ['check', 'Check']].map(([id, label]) =>
       h('button', { class: M.sub === id ? 'on' : '', onclick: () => { M.sub = id; UI.render(); } }, label)));
     const body = M.sub === 'layers' ? layersTab(T) : M.sub === 'slots' ? slotsTab(T) : M.sub === 'check' ? checkTab(T) : viewsTab(T);
-    return page('Mockups', '',
-      [script, h('button', { class: 'btn', disabled: !S.online, title: S.online ? '' : 'Connect the server first', onclick: pushCloud }, icon('cloud'), 'Save to cloud')],
-      h('div', { class: 'stack' },
-        picker,
-        h('div', { class: 'card row between' },
-          h('div', null, h('h2', null, rec.name), h('div', { class: 'small mute', style: { marginTop: '4px' } }, tpl.W + ' × ' + tpl.H + ' px · ' + tpl.m.layers.length + ' layers · ' + T.rig.views.length + ' views · updated ' + UI.ago(rec.updatedAt))),
-          h('div', { class: 'row' }, cloudBadge,
+    const removeRow = h('div', { class: 'row wrap' }, cloudBadge,
             h('button', { class: 'btn sm ghost danger', onclick: async () => {
               if (!confirm('Remove "' + rec.name + '" from this device?' + (rec.cloud ? ' The cloud copy stays.' : ' It is not saved to the cloud.'))) return;
               await G.lib.remove(rec.id); S.T = null; await UI.refreshTemplates(); UI.render();
@@ -397,8 +391,12 @@
             rec.cloud && S.online ? h('button', { class: 'btn sm ghost danger', onclick: async () => {
               if (!confirm('Delete the cloud copy of "' + rec.name + '"? Other devices will no longer be able to download it.')) return;
               try { await G.cloud.remove(rec.id); rec.cloud = null; await G.lib.save(rec); M.cloudAt = 0; UI.render(); toast('Cloud copy deleted'); } catch (e) { toast(e.message, 'bad'); }
-            } }, 'Delete cloud copy') : null)),
-        h('div', null, tabs, body),
-        importer(true), cloudCard()));
+            } }, 'Delete cloud copy') : null);
+    return page('Mockups', rec.name + ' · ' + tpl.W + ' × ' + tpl.H + ' px · ' + tpl.m.layers.length + ' layers · ' + T.rig.views.length + ' views · updated ' + UI.ago(rec.updatedAt),
+      [script, h('button', { class: 'btn', disabled: !S.online, title: S.online ? '' : 'Connect the server first', onclick: pushCloud }, icon('cloud'), 'Save to cloud')],
+      h('div', { class: 'stack big' },
+        h('div', { class: 'row wrap between' }, h('div', { class: 'row wrap' }, tabs, picker), removeRow),
+        h('div', { class: 'stack' }, body),
+        h('div', { class: 'grid g2' }, importer(true), cloudCard())));
   };
 })();
