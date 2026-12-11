@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GRLHOOD Pipeline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script type="module" src="https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+<style>
+:root{
+  --bg:#0a0a0c; --bg2:#101014; --card:rgba(255,255,255,.035); --card2:rgba(255,255,255,.06);
+  --stroke:rgba(255,255,255,.09); --stroke2:rgba(255,255,255,.14);
+  --txt:#f4f4f6; --mut:#9a9aa6; --mut2:#6a6a76;
+  --accent:#f3c6d5; --accent2:#e78fb0; --ok:#7ee0a8; --warn:#ffd27a; --danger:#ff8a8a;
+  --r:18px; --r2:12px; --blur:blur(22px) saturate(1.6);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:
+  radial-gradient(900px 500px at 12% -5%, rgba(231,143,176,.10), transparent 60%),
+  radial-gradient(800px 600px at 100% 0%, rgba(120,130,255,.08), transparent 55%),
+  var(--bg);
+  min-height:100vh}
+a{color:inherit}
+button{font-family:inherit;cursor:pointer}
+.app{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+/* ---------- sidebar ---------- */
+.side{position:sticky;top:0;height:100vh;padding:20px 16px;display:flex;flex-direction:column;gap:6px;
+  border-right:1px solid var(--stroke);background:linear-gradient(180deg,rgba(255,255,255,.02),transparent)}
+.brand{display:flex;align-items:center;gap:12px;padding:4px 8px 16px}
+.logo3d{width:62px;height:62px;flex:none;border-radius:16px;overflow:hidden;
+  background:radial-gradient(circle at 50% 40%,rgba(255,255,255,.08),rgba(255,255,255,.02));
+  border:1px solid var(--stroke)}
+model-viewer{width:100%;height:100%;--poster-color:transparent;background:transparent}
+.brand b{font-weight:800;font-size:19px;letter-spacing:.5px}
+.brand small{display:block;color:var(--mut);font-weight:500;font-size:11px;letter-spacing:2px;margin-top:2px}
+.nav{display:flex;flex-direction:column;gap:3px;margin-top:4px}
+.nav button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 13px;border-radius:12px;
+  border:1px solid transparent;background:transparent;color:var(--mut);font-weight:600;font-size:14px;transition:.15s}
+.nav button .ic{width:18px;text-align:center;opacity:.9}
+.nav button:hover{background:var(--card);color:var(--txt)}
+.nav button.on{background:var(--card2);color:var(--txt);border-color:var(--stroke2)}
+.side .foot{margin-top:auto;font-size:11px;color:var(--mut2);line-height:1.6;padding:12px 8px}
+.pill-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px;box-shadow:0 0 8px var(--ok)}
+/* ---------- main ---------- */
+.main{padding:26px 34px 70px;max-width:1180px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+.head h1{margin:0;font-size:26px;font-weight:800;letter-spacing:.2px}
+.head p{margin:4px 0 0;color:var(--mut);font-size:13.5px}
+.glass{background:var(--card);border:1px solid var(--stroke);border-radius:var(--r);backdrop-filter:var(--blur)}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:9px 15px;border-radius:11px;border:1px solid var(--stroke2);
+  background:var(--card2);color:var(--txt);font-weight:600;font-size:13.5px;transition:.15s}
+.btn:hover{background:rgba(255,255,255,.1)}
+.btn.pri{background:var(--accent);color:#2a0d19;border-color:transparent}
+.btn.pri:hover{background:#ffd3e1}
+.btn.sm{padding:6px 11px;font-size:12.5px;border-radius:9px}
+.btn.gho{background:transparent}
+.btn.dng{color:var(--danger);border-color:rgba(255,138,138,.3)}
+.btn.dng:hover{background:rgba(255,138,138,.12)}
+.grid{display:grid;gap:16px}
+.cards4{grid-template-columns:repeat(4,1fr)}
+.stat{padding:18px;border-radius:var(--r)}
+.stat .n{font-size:32px;font-weight:800;letter-spacing:.5px}
+.stat .l{color:var(--mut);font-size:12.5px;font-weight:600;margin-top:2px;text-transform:uppercase;letter-spacing:1px}
+.stat .n span{font-size:15px;color:var(--mut)}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:0;margin-top:4px;flex-wrap:wrap}
+.flow .step{flex:1;min-width:150px;padding:16px;border-radius:14px;border:1px solid var(--stroke);background:var(--card);position:relative}
+.flow .step .k{font-size:11px;color:var(--accent);font-weight:700;letter-spacing:1.5px}
+.flow .step b{display:block;margin-top:6px;font-size:15px}
+.flow .step p{margin:6px 0 0;color:var(--mut);font-size:12px;line-height:1.5}
+.flow .arrow{align-self:center;color:var(--mut2);padding:0 10px;font-size:18px}
+/* model rows */
+.secrow{display:flex;align-items:center;justify-content:space-between;margin:26px 0 12px}
+.secrow h2{font-size:15px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut);font-weight:700;margin:0}
+.mlist{display:flex;flex-direction:column;gap:9px}
+.mrow{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:14px;border:1px solid var(--stroke);background:var(--card)}
+.mrow.off{opacity:.5}
+.mrow .grip{color:var(--mut2);cursor:grab;font-size:15px;user-select:none}
+.mrow .nm{font-weight:700;font-size:14.5px;min-width:160px;letter-spacing:.3px}
+.mrow .nm small{display:block;color:var(--mut);font-weight:500;font-size:11px;letter-spacing:1px;text-transform:uppercase}
+.tags{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+.tag{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:700;
+  letter-spacing:.8px;background:rgba(243,198,213,.14);color:var(--accent);border:1px solid rgba(243,198,213,.22)}
+.tag .x{cursor:pointer;opacity:.7;font-weight:800}
+.tag .x:hover{opacity:1}
+.tag.add{background:transparent;color:var(--mut);border:1px dashed var(--stroke2);cursor:pointer}
+.tag.add:hover{color:var(--txt);border-color:var(--stroke2)}
+.sw{position:relative;width:42px;height:24px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid var(--stroke2);transition:.2s;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.sw.on{background:var(--accent)}
+.sw.on::after{left:20px}
+.ce{font-size:11px;color:var(--mut2);width:66px;text-align:center}
+.ce.y{color:var(--ok)}
+/* inputs */
+input,select{font-family:inherit;background:var(--bg2);border:1px solid var(--stroke2);color:var(--txt);
+  padding:10px 12px;border-radius:10px;font-size:13.5px;outline:none}
+input:focus,select:focus{border-color:var(--accent2)}
+.addbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px;padding:14px;border-radius:14px;border:1px dashed var(--stroke2)}
+/* mockups / designs */
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.vcard{border-radius:14px;border:1px solid var(--stroke);background:var(--card);overflow:hidden}
+.vcard .thumb{aspect-ratio:3/4;background:#141418 center/cover;display:flex;align-items:center;justify-content:center;color:var(--mut2);font-size:12px}
+.vcard .cap{padding:9px 11px;display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:600}
+.drop{border:1.5px dashed var(--stroke2);border-radius:16px;padding:30px;text-align:center;color:var(--mut);transition:.15s;background:var(--card)}
+.drop.hot{border-color:var(--accent2);color:var(--txt);background:rgba(231,143,176,.06)}
+.drop b{color:var(--txt)}
+.editor{display:grid;grid-template-columns:1fr 260px;gap:18px;align-items:start}
+.stage{position:relative;border-radius:16px;overflow:hidden;background:#101014;border:1px solid var(--stroke);aspect-ratio:3/4;touch-action:none}
+.stage img.mk{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.stage .des{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);cursor:move;touch-action:none}
+.stage .des img{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.ctrls{display:flex;flex-direction:column;gap:14px}
+.ctrls label{font-size:12px;color:var(--mut);font-weight:600;display:block;margin-bottom:5px;text-transform:uppercase;letter-spacing:.8px}
+.ctrls input[type=range]{width:100%;accent-color:var(--accent2)}
+.row2{display:flex;gap:9px}
+.row2>*{flex:1}
+.tree{font-size:12.5px;line-height:1.8;max-height:360px;overflow:auto}
+.tree .ly{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--mut)}
+.tree .ly b{color:var(--txt);font-weight:600}
+.tree .badge{font-size:9.5px;padding:1px 6px;border-radius:6px;background:var(--card2);border:1px solid var(--stroke);letter-spacing:.5px}
+.tree .badge.so{color:var(--accent);border-color:rgba(243,198,213,.3)}
+.tree .badge.tx{color:var(--warn)}
+pre.json{background:#08080a;border:1px solid var(--stroke);border-radius:14px;padding:16px;font-size:11.5px;
+  line-height:1.6;overflow:auto;max-height:520px;color:#cfe8ff;font-family:ui-monospace,Menlo,monospace}
+.hide{display:none!important}
+.muted{color:var(--mut);font-size:13px;line-height:1.6}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(30px);opacity:0;
+  background:#17171d;border:1px solid var(--stroke2);padding:11px 18px;border-radius:12px;font-size:13px;font-weight:600;
+  transition:.25s;z-index:50;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+@media(max-width:860px){
+  .app{grid-template-columns:1fr}
+  .side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;border-right:0;border-bottom:1px solid var(--stroke)}
+  .side .foot{display:none}.brand{padding:4px}
+  .nav{flex-direction:row;flex-wrap:wrap;margin:0}
+  .nav button{padding:9px 12px}
+  .main{padding:18px 16px 60px}
+  .cards4{grid-template-columns:repeat(2,1fr)}
+  .editor{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- SIDEBAR -->
+  <aside class="side">
+    <div class="brand">
+      <div class="logo3d">
+        <model-viewer src="https://cdn.shopify.com/3d/models/828fc381d2905e29/grl-logo.glb"
+          auto-rotate rotation-per-second="38deg" camera-controls="false" disable-zoom interaction-prompt="none"
+          camera-orbit="0deg 78deg 2.4m" exposure="1.1" shadow-intensity="0" ar-status="not-presenting"></model-viewer>
+      </div>
+      <div><b>GRLHOOD</b><small>PIPELINE</small></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-t="dash" class="on"><span class="ic">◧</span> Dashboard</button>
+      <button data-t="models"><span class="ic">▤</span> Models &amp; Tags</button>
+      <button data-t="mockups"><span class="ic">▥</span> Mockup Views</button>
+      <button data-t="design"><span class="ic">✧</span> Create Design</button>
+      <button data-t="export"><span class="ic">⤓</span> Export / Sync</button>
+    </nav>
+    <div class="foot">
+      <span class="pill-dot"></span>Local draft saved<br>
+      Import a <b>manifest.json</b> from the Photoshop extractor to pull layers, views &amp; smart-object slots.
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="main" id="main"></main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================ STATE ============================ */
+var LS="grlhood_pipeline_v1";
+var DEFAULT_MODELS=[
+  g("Apple","iPhone 18 Pro Max",["NEW"],true),
+  g("Apple","iPhone 18 Pro",["NEW"],true),
+  g("Apple","iPhone Duo",["NEW"],false),
+  g("Apple","iPhone 17 Pro Max",[],true),
+  g("Apple","iPhone 17 Pro",[],true),
+  g("Apple","iPhone 17 Air",[],false),
+  g("Apple","iPhone 17",[],false),
+  g("Apple","iPhone 17e",["NEW"],false),
+  g("Apple","iPhone 16 Pro Max",[],false),
+  g("Apple","iPhone 16 Pro",[],false),
+  g("Apple","iPhone 16 Plus",[],false),
+  g("Apple","iPhone 16",[],false),
+  g("Apple","iPhone 16e",[],false),
+  g("Apple","iPhone 15 Pro Max",[],false),
+  g("Samsung","Galaxy S24 Ultra",[],false),
+  g("OnePlus","OnePlus 13",[],false)
+];
+function g(brand,name,tags,ce){return{id:uid(),brand:brand,name:name,enabled:true,tags:tags||[],colorEngine:!!ce,views:[]}}
+function uid(){return"m"+Math.random().toString(36).slice(2,8)}
+var S=load();
+function load(){try{var r=localStorage.getItem(LS);if(r)return JSON.parse(r);}catch(e){}return{models:DEFAULT_MODELS.slice(),designs:[],manifest:null}}
+function save(){try{localStorage.setItem(LS,JSON.stringify(S));}catch(e){}flash("Saved")}
+var TAGPOOL=["NEW","HOT","LOW STOCK","PRE-ORDER","SALE","LIMITED"];
+
+/* ============================ ROUTER ============================ */
+var TAB="dash";
+document.getElementById("nav").addEventListener("click",function(e){
+  var b=e.target.closest("button[data-t]");if(!b)return;
+  TAB=b.dataset.t;
+  [].forEach.call(this.querySelectorAll("button"),function(x){x.classList.toggle("on",x===b)});
+  render();
+});
+function render(){({dash:dash,models:models,mockups:mockups,design:design,export:xport})[TAB]();}
+function h(s){var m=document.getElementById("main");m.innerHTML=s;return m;}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+
+/* ============================ DASHBOARD ============================ */
+function dash(){
+  var on=S.models.filter(function(m){return m.enabled}).length;
+  var tags=0,views=0;S.models.forEach(function(m){tags+=m.tags.length;views+=(m.views?m.views.length:0)});
+  h(
+   '<div class="head"><div><h1>Dashboard</h1><p>Your product pipeline, end to end — from Photoshop to the live storefront selector.</p></div>'
+   +'<button class="btn pri" onclick="go(\'design\')">✧ New design</button></div>'
+   +'<div class="grid cards4">'
+     +stat(S.models.length,"Models")
+     +stat(on+' <span>/ '+S.models.length+'</span>',"Active in selector")
+     +stat(tags,"Tags live")
+     +stat(S.designs.length,"Designs created")
+   +'</div>'
+   +'<div class="secrow"><h2>Pipeline flow</h2></div>'
+   +'<div class="flow">'
+     +step("01","Extract","Run grlhood-extract.jsx in Photoshop → manifest.json with every layer, blend, effect & smart-object slot.")
+     +arr()+step("02","Models","Add / remove phone models, reorder, and manage NEW/HOT tags that show in the live selector.")
+     +arr()+step("03","Mockups","Attach mockup views per model and pick which smart object is the design slot.")
+     +arr()+step("04","Design","Drop artwork into the slot, place & resize, preview the composite, export.")
+     +arr()+step("05","Sync","Export models.json / config to push the selector + tags to the storefront.")
+   +'</div>'
+   +'<div class="secrow"><h2>Quick actions</h2></div>'
+   +'<div class="grid" style="grid-template-columns:repeat(3,1fr)">'
+     +qa("▤","Manage models &amp; tags","models")
+     +qa("✧","Create a new design","design")
+     +qa("⤓","Export config for storefront","export")
+   +'</div>'
+  );
+}
+function stat(n,l){return '<div class="glass stat"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>'}
+function step(k,t,p){return '<div class="step"><div class="k">'+k+'</div><b>'+t+'</b><p>'+p+'</p></div>'}
+function arr(){return '<div class="arrow">→</div>'}
+function qa(ic,t,tab){return '<div class="glass stat" style="cursor:pointer;display:flex;gap:14px;align-items:center" onclick="go(\''+tab+'\')"><div style="font-size:22px">'+ic+'</div><div style="font-weight:700;font-size:14px">'+t+'</div></div>'}
+function go(t){TAB=t;[].forEach.call(document.querySelectorAll("#nav button"),function(x){x.classList.toggle("on",x.dataset.t===t)});render()}
+
+/* ============================ MODELS ============================ */
+function models(){
+  var brands={};S.models.forEach(function(m){(brands[m.brand]=brands[m.brand]||[]).push(m)});
+  var html='<div class="head"><div><h1>Models &amp; Tags</h1><p>This is your live storefront model selector. Toggle visibility, reorder, and manage tags.</p></div>'
+    +'<button class="btn" onclick="go(\'export\')">⤓ Export selector</button></div>';
+  Object.keys(brands).forEach(function(br){
+    html+='<div class="secrow"><h2>'+esc(br)+'</h2></div><div class="mlist">';
+    brands[br].forEach(function(m){html+=mrow(m)});
+    html+='</div>';
+  });
+  html+='<div class="addbar">'
+    +'<select id="nbBrand"><option>Apple</option><option>Samsung</option><option>OnePlus</option><option>Nothing</option><option>Google</option></select>'
+    +'<input id="nbName" placeholder="Model name (e.g. iPhone 18)" style="flex:1;min-width:200px">'
+    +'<label style="display:flex;gap:7px;align-items:center;color:var(--mut);font-size:13px"><input type="checkbox" id="nbCE" style="width:auto"> colour engine</label>'
+    +'<button class="btn pri" onclick="addModel()">+ Add model</button></div>';
+  h(html);
+}
+function mrow(m){
+  var tags=m.tags.map(function(t){return '<span class="tag">'+esc(t)+'<span class="x" onclick="rmTag(\''+m.id+'\',\''+esc(t)+'\')">×</span></span>'}).join("");
+  return '<div class="mrow'+(m.enabled?"":" off")+'" data-id="'+m.id+'">'
+    +'<span class="grip" title="reorder" onclick="move(\''+m.id+'\',-1)">↑</span>'
+    +'<span class="grip" onclick="move(\''+m.id+'\',1)">↓</span>'
+    +'<div class="nm">'+esc(m.name)+'<small>'+(m.views&&m.views.length?m.views.length+" views":"no views")+'</small></div>'
+    +'<div class="tags">'+tags+'<span class="tag add" onclick="addTag(\''+m.id+'\')">+ tag</span></div>'
+    +'<div class="ce '+(m.colorEngine?"y":"")+'">'+(m.colorEngine?"colour ✓":"no colour")+'</div>'
+    +'<div class="sw '+(m.enabled?"on":"")+'" onclick="toggle(\''+m.id+'\')"></div>'
+    +'<button class="btn sm dng gho" onclick="delModel(\''+m.id+'\')">✕</button></div>';
+}
+function find(id){for(var i=0;i<S.models.length;i++)if(S.models[i].id===id)return S.models[i]}
+function toggle(id){var m=find(id);m.enabled=!m.enabled;save();models()}
+function move(id,d){var i=S.models.indexOf(find(id)),j=i+d;if(j<0||j>=S.models.length)return;var t=S.models[i];S.models[i]=S.models[j];S.models[j]=t;save();models()}
+function delModel(id){if(!confirm("Remove this model from the selector?"))return;S.models=S.models.filter(function(m){return m.id!==id});save();models()}
+function addModel(){var n=document.getElementById("nbName").value.trim();if(!n)return flash("Enter a model name");
+  S.models.push(g(document.getElementById("nbBrand").value,n,[],document.getElementById("nbCE").checked));save();models()}
+function addTag(id){var t=prompt("Tag (e.g. NEW, HOT, SALE):",TAGPOOL[0]);if(!t)return;t=t.toUpperCase().trim();var m=find(id);if(m.tags.indexOf(t)<0)m.tags.push(t);save();models()}
+function rmTag(id,t){var m=find(id);m.tags=m.tags.filter(function(x){return x!==t});save();models()}
+
+/* ============================ MOCKUP VIEWS ============================ */
+var MSEL=null;
+function mockups(){
+  if(!MSEL&&S.models.length)MSEL=S.models[0].id;
+  var m=find(MSEL)||S.models[0];
+  var opts=S.models.map(function(x){return '<option value="'+x.id+'"'+(x.id===(m&&m.id)?" selected":"")+'>'+esc(x.brand+" · "+x.name)+'</option>'}).join("");
+  var views=(m&&m.views||[]).map(function(v,i){
+    return '<div class="vcard"><div class="thumb" style="'+(v.img?'background-image:url('+v.img+')':'')+'">'+(v.img?"":"no image")+'</div>'
+      +'<div class="cap"><span>'+esc(v.name)+(v.slot?' <span class="tag" style="padding:2px 7px">SLOT</span>':'')+'</span>'
+      +'<button class="btn sm dng gho" onclick="delView(\''+i+'\')">✕</button></div></div>'}).join("");
+  h('<div class="head"><div><h1>Mockup Views</h1><p>Attach mockup renders per model and flag which one carries the design smart-object slot.</p></div>'
+    +'<select onchange="MSEL=this.value;mockups()" style="min-width:230px">'+opts+'</select></div>'
+   +(m?('<div class="secrow"><h2>'+esc(m.name)+' — views</h2><span class="muted">'+((m.views||[]).length)+' view(s)</span></div>'
+     +'<div class="vgrid">'+(views||'<span class="muted">No views yet — add images below or import a manifest.</span>')+'</div>'
+     +'<div class="addbar"><input id="vName" placeholder="View name (e.g. Back, Angle, Hand)" style="flex:1;min-width:180px">'
+     +'<label class="btn gho">＋ image<input type="file" accept="image/*" class="hide" onchange="addViewImg(this)"></label>'
+     +'<label style="display:flex;gap:7px;align-items:center;color:var(--mut);font-size:13px"><input type="checkbox" id="vSlot" style="width:auto"> design slot</label>'
+     +'<button class="btn pri" onclick="addView()">+ Add view</button></div>')
+    :'<p class="muted">Add a model first.</p>')
+   +'<div class="secrow"><h2>Import from Photoshop</h2></div>'
+   +'<div class="drop" id="mDrop"><b>Drop manifest.json here</b><br>Pulls the flattened mockup as a view and lists every layer &amp; smart-object slot.</div>'
+   +(S.manifest?treeView(S.manifest):''));
+  wireDrop("mDrop",function(f){readManifest(f)});
+}
+var pendImg=null;
+function addViewImg(inp){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(){pendImg=r.result;flash("Image ready — name it & add");};r.readAsDataURL(f)}
+function addView(){var m=find(MSEL);if(!m)return;var n=document.getElementById("vName").value.trim()||"View "+((m.views||[]).length+1);
+  m.views=m.views||[];m.views.push({name:n,img:pendImg,slot:document.getElementById("vSlot").checked});pendImg=null;save();mockups()}
+function delView(i){var m=find(MSEL);m.views.splice(+i,1);save();mockups()}
+
+/* manifest */
+function readManifest(file){var r=new FileReader();r.onload=function(){try{var j=JSON.parse(r.result);if(j.schema&&j.schema.indexOf("grlhood-pipeline")<0&&!j.layers)throw 0;S.manifest=j;
+  flash("Manifest imported — "+(j.layerCount||(j.layers||[]).length)+" layers");save();mockups();}catch(e){flash("Not a valid manifest.json")}};r.readAsText(file)}
+function treeView(j){
+  var slots=[];function walk(a,d){return(a||[]).map(function(n){
+    if(n.type==="smartObject"&&n.isDesignSlot)slots.push(n);
+    var bd=n.type==="smartObject"?' <span class="badge so">SMART OBJECT'+(n.isDesignSlot?" · SLOT":"")+'</span>':n.type==="text"?' <span class="badge tx">TEXT</span>':n.type==="group"?' <span class="badge">GROUP</span>':'';
+    var fx=n.effects?' <span class="badge">fx</span>':'';
+    return '<div class="ly" style="padding-left:'+(d*16)+'px">'+(n.type==="group"?"▸":"·")+' <b>'+esc(n.name)+'</b> '+(n.blendMode&&n.blendMode!=="normal"?'<span class="badge">'+esc(n.blendMode)+'</span> ':'')+(n.opacity<100?'<span class="badge">'+n.opacity+'%</span> ':'')+bd+fx+'</div>'+(n.children?walk(n.children,d+1):'');
+  }).join("")}
+  var body=walk(j.layers,0);
+  return '<div class="secrow"><h2>'+esc(j.document?j.document.name:"document")+'</h2><span class="muted">'
+    +(j.document?j.document.width+"×"+j.document.height+"px":"")+' · '+(j.layerCount||'')+' layers · '+slots.length+' design slot(s)</span></div>'
+    +'<div class="glass" style="padding:14px 16px"><div class="tree">'+body+'</div></div>';
+}
+
+/* ============================ DESIGN ============================ */
+var D={mk:null,des:null,x:0,y:0,scale:1,rot:0,op:1};
+function design(){
+  var mOpts=S.models.map(function(x){return '<option value="'+x.id+'">'+esc(x.brand+" · "+x.name)+'</option>'}).join("");
+  h('<div class="head"><div><h1>Create Design</h1><p>Replace the smart object: drop artwork onto a mockup, place &amp; resize, then export the composite.</p></div>'
+    +'<button class="btn pri" onclick="exportDesign()">⤓ Export PNG</button></div>'
+   +'<div class="editor">'
+     +'<div><div class="stage" id="stage">'
+        +'<img class="mk" id="mkImg" style="display:none">'
+        +'<div class="des" id="desBox" style="display:none"><img id="desImg"></div>'
+        +'<div id="stageHint" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut2);font-size:13px">Pick a mockup &amp; artwork →</div>'
+      +'</div></div>'
+     +'<div class="ctrls glass" style="padding:16px">'
+        +'<div><label>Model</label><select id="dModel" style="width:100%">'+mOpts+'</select></div>'
+        +'<div><label>Mockup image</label><label class="btn gho" style="width:100%;justify-content:center">choose mockup<input type="file" accept="image/*" class="hide" onchange="loadMk(this)"></label></div>'
+        +'<div><label>Artwork / design</label><label class="btn gho" style="width:100%;justify-content:center">choose artwork<input type="file" accept="image/*" class="hide" onchange="loadDes(this)"></label></div>'
+        +'<div><label>Size</label><input type="range" id="cScale" min="10" max="220" value="100" oninput="D.scale=this.value/100;paint()"></div>'
+        +'<div><label>Rotation</label><input type="range" id="cRot" min="-180" max="180" value="0" oninput="D.rot=+this.value;paint()"></div>'
+        +'<div><label>Opacity</label><input type="range" id="cOp" min="10" max="100" value="100" oninput="D.op=this.value/100;paint()"></div>'
+        +'<div class="row2"><button class="btn sm" onclick="D.x=0;D.y=0;D.scale=1;D.rot=0;syncSliders();paint()">center</button>'
+        +'<button class="btn sm pri" onclick="saveDesign()">save</button></div>'
+        +'<p class="muted" style="font-size:11.5px">Drag the artwork on the mockup to position it over the case.</p>'
+      +'</div>'
+   +'</div>');
+  dragInit();
+  if(D.mk){document.getElementById("mkImg").src=D.mk;document.getElementById("mkImg").style.display="";document.getElementById("stageHint").style.display="none"}
+  if(D.des){document.getElementById("desImg").src=D.des;document.getElementById("desBox").style.display=""}
+  paint();
+}
+function loadMk(inp){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(){D.mk=r.result;var i=document.getElementById("mkImg");i.src=D.mk;i.style.display="";document.getElementById("stageHint").style.display="none"};r.readAsDataURL(f)}
+function loadDes(inp){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(){D.des=r.result;var b=document.getElementById("desBox");document.getElementById("desImg").src=D.des;b.style.display="";paint()};r.readAsDataURL(f)}
+function syncSliders(){document.getElementById("cScale").value=D.scale*100;document.getElementById("cRot").value=D.rot;document.getElementById("cOp").value=D.op*100}
+function paint(){var b=document.getElementById("desBox");if(!b)return;var st=document.getElementById("stage");var w=st.clientWidth;
+  b.style.width=(w*0.55*D.scale)+"px";b.style.height=(w*0.55*1.33*D.scale)+"px";
+  b.style.transform="translate(calc(-50% + "+D.x+"px),calc(-50% + "+D.y+"px)) rotate("+D.rot+"deg)";b.style.opacity=D.op}
+function dragInit(){var b=document.getElementById("desBox"),st=document.getElementById("stage");if(!b)return;var drag=false,sx,sy,ox,oy;
+  b.addEventListener("pointerdown",function(e){drag=true;sx=e.clientX;sy=e.clientY;ox=D.x;oy=D.y;b.setPointerCapture(e.pointerId)});
+  b.addEventListener("pointermove",function(e){if(!drag)return;D.x=ox+(e.clientX-sx);D.y=oy+(e.clientY-sy);paint()});
+  b.addEventListener("pointerup",function(){drag=false});}
+function saveDesign(){if(!D.mk||!D.des)return flash("Add a mockup and artwork first");var m=find(document.getElementById("dModel").value);
+  S.designs.push({model:m?m.name:"",at:Date.now(),x:D.x,y:D.y,scale:D.scale,rot:D.rot,op:D.op});save();flash("Design saved to pipeline")}
+function exportDesign(){
+  if(!D.mk||!D.des)return flash("Add a mockup and artwork first");
+  var st=document.getElementById("stage"),W=1200,H=1600,cv=document.createElement("canvas");cv.width=W;cv.height=H;var cx=cv.getContext("2d");
+  var mk=new Image();mk.onload=function(){
+    // contain mockup
+    var r=Math.min(W/mk.width,H/mk.height),mw=mk.width*r,mh=mk.height*r;cx.drawImage(mk,(W-mw)/2,(H-mh)/2,mw,mh);
+    var de=new Image();de.onload=function(){
+      var sc=st.clientWidth;var dw=sc*0.55*D.scale,dh=sc*0.55*1.33*D.scale;
+      var k=W/sc; // map stage px -> canvas px
+      cx.save();cx.globalAlpha=D.op;cx.translate(W/2+D.x*k,H/2+D.y*k);cx.rotate(D.rot*Math.PI/180);
+      // fit artwork within slot box preserving ratio
+      var box=dw*k,boxH=dh*k,ar=de.width/de.height,bw=box,bh=box/ar;if(bh>boxH){bh=boxH;bw=boxH*ar}
+      cx.drawImage(de,-bw/2,-bh/2,bw,bh);cx.restore();
+      cv.toBlob(function(bl){dl(bl,"grlhood-design-"+Date.now()+".png")},"image/png");flash("Exported PNG");
+    };de.src=D.des;
+  };mk.src=D.mk;
+}
+
+/* ============================ EXPORT ============================ */
+function xport(){
+  var cfg={schema:"grlhood-selector/1",updatedAt:new Date().toISOString(),
+    models:S.models.map(function(m){return{brand:m.brand,name:m.name,enabled:m.enabled,tags:m.tags,colorEngine:m.colorEngine,views:(m.views||[]).map(function(v){return{name:v.name,slot:!!v.slot}})}})};
+  h('<div class="head"><div><h1>Export / Sync</h1><p>This JSON is the storefront model-selector config — models, order, tags and colour-engine flags.</p></div>'
+    +'<div style="display:flex;gap:9px"><button class="btn" onclick="dlJSON()">⤓ models.json</button><button class="btn pri" onclick="copyJSON()">copy</button></div></div>'
+   +'<pre class="json" id="cfgJson">'+esc(JSON.stringify(cfg,null,2))+'</pre>'
+   +'<div class="secrow"><h2>How to sync to the live storefront</h2></div>'
+   +'<div class="glass" style="padding:16px"><p class="muted">The storefront reads the selector from the <b>collection-groups / model</b> metafield. '
+   +'Push this config to that metafield (or wire it to the backend endpoint) and the live selector picks up the new models, order and tags. '
+   +'Tags here map to the <b>NEW</b>-style pills on each model row. Backend sync endpoint is the next build step.</p></div>');
+  window.__cfg=cfg;
+}
+function dlJSON(){dl(new Blob([JSON.stringify(window.__cfg,null,2)],{type:"application/json"}),"models.json")}
+function copyJSON(){navigator.clipboard.writeText(JSON.stringify(window.__cfg,null,2)).then(function(){flash("Copied")})}
+
+/* ============================ UTIL ============================ */
+function dl(blob,name){var u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(u)},1500)}
+function wireDrop(id,cb){var d=document.getElementById(id);if(!d)return;["dragover","dragenter"].forEach(function(ev){d.addEventListener(ev,function(e){e.preventDefault();d.classList.add("hot")})});
+  ["dragleave","drop"].forEach(function(ev){d.addEventListener(ev,function(e){e.preventDefault();d.classList.remove("hot")})});
+  d.addEventListener("drop",function(e){var f=e.dataTransfer.files[0];if(f)cb(f)});
+  d.addEventListener("click",function(){var i=document.createElement("input");i.type="file";i.accept=".json,application/json";i.onchange=function(){if(i.files[0])cb(i.files[0])};i.click()})}
+var tT;
+function flash(m){var t=document.getElementById("toast");t.textContent=m;t.classList.add("show");clearTimeout(tT);tT=setTimeout(function(){t.classList.remove("show")},1600)}
+
+render();
+</script>
+</body>
+</html>
