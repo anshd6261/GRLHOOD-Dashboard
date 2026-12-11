@@ -69,6 +69,85 @@
     toast(ok + ' product' + (ok === 1 ? '' : 's') + ' updated' + (bad ? ', ' + bad + ' failed (see Home › Recent activity)' : ''), bad ? 'bad' : 'ok');
     UI.render();
   }
+  // ---- one-time job: the 17 Pro / 18 Pro and Duo images made with the old mockups.
+  // Delete this block (down to "end one-time job") and the card that calls it once it has run.
+  const REDO = { groups: ['17p-18p', 'duo-1', 'duo-2'], report: null, running: false };
+  async function redoOldModelImages(dropped) {
+    const T = S.T;
+    if (!T || REDO.running) return;
+    const have = REDO.groups.filter((g) => T.rig.views.some((v) => v.kind === 'model' && v.group === g));
+    if (!have.length) return toast('The active mockup has no 17 Pro / 18 Pro or Duo view', 'bad');
+    REDO.running = true; REDO.report = null;
+    const bar = UI.busy('Replacing model images');
+    const rep = { done: [], noFile: [], failed: [], images: 0 };
+    try {
+      await loadAllProducts((n) => bar.set(null, n + ' products loaded'));
+      const targets = P.list.filter((p) => have.some((g) => p.models[g]));
+      let token = '';
+      try { token = (await G.api.post('/dropbox/token')).token; } catch (e) { token = ''; }
+      const byHand = dropped ? matchFilesBySku(dropped) : new Map();
+      for (let i = 0; i < targets.length; i++) {
+        const p = targets[i];
+        bar.set(i / targets.length, (i + 1) + ' of ' + targets.length + ' · ' + p.title);
+        try {
+          const m = await G.api.get('/product/media?id=' + encodeURIComponent(p.id));
+          const items = m.media.filter((x) => have.indexOf(x.model) >= 0);
+          /* the SKU in an old file name only counts when it is one of this product's own SKUs:
+             a file named after another product must never pull that product's print file */
+          const own = [...new Set((m.variants || []).map((v) => String(v.sku || '').trim()).filter(Boolean))];
+          const bySku = new Map();
+          items.forEach((x) => { const k = own.indexOf(x.sku) >= 0 ? x.sku : (own.length === 1 ? own[0] : ''); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(x); });
+          for (const [sku, list] of bySku) {
+            const named = [...new Set(list.map((x) => x.sku).filter((k) => k && k !== sku))];
+            const label = p.title + (list[0].color ? ' · ' + list[0].color : '') + ' (SKU ' + (sku || 'unknown') + (named.length ? ', old files are named ' + named.join('/') : '') + ')';
+            let blob = null, from = '';
+            if (byHand.has(sku)) { blob = byHand.get(sku); from = 'dropped file'; }
+            else if (p.design && p.design.flat && bySku.size === 1) { blob = await (await fetch(p.design.flat)).blob().then((b) => b.arrayBuffer()).then((b) => new Blob([G.unwrapBin(b)])); from = 'saved print file'; }
+            else if (token && sku) { const hit = await G.dropboxFindPrint(token, sku); if (hit) { blob = await G.dropboxDownload(token, hit.path_lower || hit.path_display); from = hit.name; } }
+            if (!blob) { rep.noFile.push(label); continue; }
+            const art = await createImageBitmap(blob);
+            const n = await G.replaceModelImages(T, p, art, list, (t) => bar.set(null, (i + 1) + ' of ' + targets.length + ' · ' + label + ' · ' + t));
+            if (art.close) art.close();
+            rep.images += n; rep.done.push(label + ' — ' + n + ' image' + (n === 1 ? '' : 's') + ' from ' + from);
+          }
+        } catch (e) { rep.failed.push(p.title + ': ' + e.message); G.log.add('models', 'Could not replace model images on "' + p.title + '": ' + e.message); }
+      }
+      rep.dropbox = !!token;
+    } finally { bar.done(); REDO.running = false; }
+    REDO.report = rep;
+    toast(rep.images + ' image' + (rep.images === 1 ? '' : 's') + ' replaced' + (rep.noFile.length ? ', ' + rep.noFile.length + ' without a print file' : '') + (rep.failed.length ? ', ' + rep.failed.length + ' failed' : ''), rep.noFile.length || rep.failed.length ? 'bad' : 'ok');
+    UI.render();
+  }
+  /* print files dropped by hand, keyed by the SKU in the file name */
+  function matchFilesBySku(files) {
+    const out = new Map();
+    for (const [path, f] of files) {
+      if (!/\.(png|jpe?g|webp)$/i.test(path)) continue;
+      const name = path.split('/').pop();
+      if (!/(_PRINT|__FLAT)/i.test(name)) continue;
+      (name.match(/\d{3,}/g) || []).forEach((n) => { const cur = out.get(n); if (!cur || (/\.png$/i.test(name) && !/\.png$/i.test(cur.name))) out.set(n, f); });
+    }
+    return out;
+  }
+  function redoCard(T) {
+    const have = T ? REDO.groups.filter((g) => T.rig.views.some((v) => v.kind === 'model' && v.group === g)) : [];
+    const n = P.list.filter((p) => REDO.groups.some((g) => p.models[g])).length;
+    const r = REDO.report;
+    const lines = (title, list, cls) => (list.length ? h('div', { class: 'stack s' }, h('b', { class: 'small' }, title), h('div', { class: 'small ' + cls, style: { whiteSpace: 'pre-wrap' } }, list.join('\n'))) : null);
+    return h('div', { class: 'card stack m' },
+      h('div', { class: 'row between' }, h('h2', null, 'One-time: redo the 17 Pro / 18 Pro and Duo images'), h('span', { class: 'badge warn' }, 'Remove after use')),
+      h('p', { class: 'sub small' }, 'Re-renders the iPhone 17 Pro / 18 Pro and Duo images that products already have with the current mockups, and swaps each one in place: same position, same file name, same tags. Print files are picked up from Dropbox by SKU; any that are not found can be dropped below.'
+        + (P.loaded ? ' ' + n + ' loaded product' + (n === 1 ? ' has' : 's have') + ' these images.' : '')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn pri', disabled: !have.length || REDO.running, onclick: () => { if (confirm('Replace the 17 Pro / 18 Pro and Duo images on every product that has them? The current images are overwritten.')) redoOldModelImages(null); } }, 'Replace them now'),
+        !have.length ? h('span', { class: 'small mute' }, 'Open the main mockup first (Mockups tab).') : null),
+      UI.dropZone('Or drop print files', h('span', null, 'Files named …_PRINT.jpg or …__FLAT.png; the SKU in the name decides the product.'), (files) => { if (confirm('Replace the model images of the products these print files belong to?')) redoOldModelImages(files); }, { accept: 'image/*' }),
+      r ? h('div', { class: 'stack s' },
+        h('div', { class: 'note ' + (r.noFile.length || r.failed.length ? 'bad' : 'ok') }, r.images + ' image' + (r.images === 1 ? '' : 's') + ' replaced.' + (r.dropbox ? '' : ' Dropbox was not available, so only saved or dropped print files were used.')),
+        lines('Done', r.done, 'mute'), lines('No print file found', r.noFile, ''), lines('Failed', r.failed, '')) : null);
+  }
+  // ---- end one-time job
+
   UI.views.products = function () {
     if (!S.online) return page('Products', 'What is in the store, and which products still miss their phone-model images.', null,
       h('div', { class: 'empty' }, h('b', null, 'Connect the server to see your products'), h('button', { class: 'btn pri', onclick: () => UI.go('settings') }, 'Open Settings')));
@@ -105,7 +184,7 @@
         }, { accept: 'image/*' })));
     return page('Products', 'What is in the store, and which products still miss their phone-model images.',
       h('button', { class: 'btn pri', onclick: () => UI.go('create') }, icon('create'), 'New product'),
-      h('div', { class: 'stack' }, bulk,
+      h('div', { class: 'stack' }, redoCard(T), bulk,
         h('div', { class: 'card flat' },
           h('div', { class: 'row between', style: { padding: '16px 16px 16px 24px' } }, h('h2', null, P.loaded ? P.list.length + (P.next ? '+' : '') + ' products' : 'Products'), search),
           P.err ? h('div', { class: 'note bad', style: { margin: '0 24px 24px' } }, P.err)

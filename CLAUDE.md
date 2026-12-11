@@ -133,7 +133,11 @@ A website that manages GRLHOOD products without Photoshop being open. Photoshop 
 - **Print file link**: product metafield `custom.grl_design` (json) points at the saved print files, so model images can be re-rendered later from the Products tab.
 - **Model images**: media alt carries `[grl-model:16-17]`, `[grl-model:17p-18p]`, `[grl-model:duo-1]`, `[grl-model:duo-2]`. The theme only knows these three image groups.
 - **Models tab and the theme**: shop metafield `custom.grl_models` (json; `str` holds comma lists). The live theme reads it in `sections/grl-quick-add.liquid` (`data-p-remove|new|low|untag` on `#gqa-root`, adds appended to `data-add-*`), `snippets/grl-model-bar.liquid`, `assets/grl-quick-add.js` and `snippets/grlhood-model-selector.liquid` (`gPM`). Names match by a brand-free lowercase key.
-- Not built: multi-colour builds, new mockup image groups beyond the three above.
+- **Mockup package**: the extract script's `GRL_EXTRACT` folder, plus the add-on script's `GRL_ADDON` folder (`extract/grlhood-extract-addon.jsx`: Displace filter settings, reference renders of each model mockup, linked smart-object contents) and the displacement maps as PNGs named after the phone. All three can be dropped together on the Mockups tab.
+- **Engine rules taken from Photoshop**: angled views use the smart object's mesh warp; the Displace filter stretches its map over the whole canvas (R = horizontal, G = vertical) and displaced layers are always rebuilt from the smart-object contents; the LIGHTING group (Light, Hue/Saturation, Grain) is on only in the model mockups.
+- **Which phones use which mockup**: iPhone 13 Pro, 14 Pro, 15 Pro and 16 Pro use the main mockup (the gallery views every product already has), so they have no model view. Model views exist for 16/17, 17 Pro/18 Pro, Duo (2 views), 16/17e, 11/12, 11/12 Pro, 14/15 Plus, 13/14/15 and Air; only the first three publish by default because the theme does not know the others yet.
+- **One-time job** on the Products tab ("redo the 17 Pro / 18 Pro and Duo images"): re-renders those images and swaps them in place with `fileUpdate` (same media id, position, alt, file name). Print files come from Dropbox by SKU or from dropped files. Remove the block marked `one-time job` in `js/app-store.js` once it has run.
+- Not built: multi-colour builds in one go, storefront support for the new phone image groups.
 
 ## GRLHOOD Storefront (grlhood.in Shopify theme) — standing rules from the owner
 These apply to every storefront/theme task. They were given as "remember this from now on".

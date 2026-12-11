@@ -79,6 +79,7 @@
     all: (s) => tx(s, 'readonly', (o) => o.getAll()),
     put: (s, v, k) => tx(s, 'readwrite', (o) => (k === undefined ? o.put(v) : o.put(v, k))),
     del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)),
+    has: async (s, k) => (await tx(s, 'readonly', (o) => o.count(k))) > 0,
     async delPrefix(s, prefix) {
       const d = await db();
       return new Promise((res, rej) => {
@@ -200,7 +201,15 @@
       const vis = {}; manifest.layers.forEach((l) => { vis[l.id] = l.visible ? 1 : 0; });
       rig.views.push({ id: 'base', name: 'Document', case: 'Other', num: 1, on: true, kind: 'main', group: '', vis, moved: {}, look: {}, ref: (manifest.base && manifest.base.ref) || '', source: 'base' });
     }
-    detectModelViews(manifest, rig).forEach((v) => rig.views.push(v));
+    /* a PSD often keeps older comps next to the ones in use ("1nd VIEW ARMORED" beside
+       "1 Armoured"). When the store-named set is there, only that set starts switched on. */
+    const named = rig.views.filter((v) => /^\d+\s+(double\s+)?(armou?red|glass|slim snap|magsafe armou?red)(\s+case)?$/i.test(String(v.name).trim()));
+    if (named.length >= 4 && named.length < rig.views.length) rig.views.forEach((v) => { if (named.indexOf(v) < 0) v.on = false; });
+    detectModelViews(manifest, rig).forEach((v) => {
+      /* the storefront gallery only swaps in the image groups it knows */
+      if (LIVE_MODEL_GROUPS.indexOf(v.group) < 0) v.on = false;
+      rig.views.push(v);
+    });
     if (old) {
       /* keep what the user set up when a mockup is re-imported */
       for (const k in rig.slots) if (old.slots && old.slots[k] && !rig.slots[k].same) rig.slots[k].role = old.slots[k].role;
@@ -222,7 +231,7 @@
      `main` models have no mockup of their own: they use the main armoured views
      that every product already has. */
   const MODEL_GROUPS = [
-    { key: '17p-18p', label: 'iPhone 17 Pro / 18 Pro (and Max)', test: /\b17( pro)?\b.*\b18\b/ },
+    { key: '17p-18p', label: 'iPhone 17 Pro / 18 Pro (and Max)', test: /\b17\b.*\b18/ },
     { key: 'duo', label: 'iPhone Duo', test: /\bduo\b/ },
     { key: '16-17e', label: 'iPhone 16e / 17e', test: /\b16\b.*\b17e\b|\b16e\b/ },
     { key: '16-17', label: 'iPhone 16 / 17', test: /\b16\b.*\b17\b/ },
@@ -232,6 +241,8 @@
     { key: '13-14-15', label: 'iPhone 13 / 14 / 15', test: /\b13\b.*\b14\b.*\b15\b|\b14\b.*\b15\b.*\b13\b/ },
     { key: 'air', label: 'iPhone Air', test: /\bair\b/ }
   ];
+  /* image groups the live theme's product gallery understands today */
+  const LIVE_MODEL_GROUPS = ['16-17', '17p-18p', 'duo-1', 'duo-2'];
   const MAIN_MOCKUP_MODELS = ['iPhone 13 Pro', 'iPhone 14 Pro', 'iPhone 15 Pro', 'iPhone 16 Pro'];
   function modelKeyOf(name) {
     const n = norm(name);
@@ -337,6 +348,13 @@
     manifest.addon = { version: addon.version, script: addon.script, exportedAt: addon.exportedAt };
     return out;
   }
+  /* a fresh extract of the same PSD keeps the add-on data of the previous import */
+  function carryAddon(from, to) {
+    const src = new Map(from.layers.map((l) => [l.id, l])), all = to.smartObjects || {};
+    to.layers.forEach((l) => { const o = src.get(l.id); if (o && o.so && o.so.displace && l.so && !l.so.displace) l.so.displace = o.so.displace; });
+    for (const u in from.smartObjects || {}) { const o = from.smartObjects[u], e = all[u]; if (e && !e.img && o.img && o.img.indexOf('addon/') === 0) { e.img = o.img; e.w = o.w; e.h = o.h; e.res = o.res; delete e.skipped; } }
+    to.modelRefs = from.modelRefs || []; to.addon = from.addon;
+  }
   function sortedViews(rig, onlyOn) {
     return rig.views.filter((v) => !onlyOn || v.on).slice().sort((a, b) =>
       (a.kind === 'model') - (b.kind === 'model') || caseRank(a.case) - caseRank(b.case) || a.num - b.num);
@@ -376,6 +394,35 @@
   function renderSlotKeys(rig) { return Object.keys(rig.slots).filter((k) => rig.slots[k].role !== 'static'); }
   const placeKey = (rig, k) => (rig.slots[k] && rig.slots[k].same) || k;
 
+  /* Sorts a drop into one package. A drop may hold the GRL_EXTRACT folder, the
+     GRL_ADDON folder and a folder of displacement maps (PNG / JPG), together or
+     one at a time. Returns Map(path -> Blob) with the add-on under addon/ and each
+     map under dmap/<model key>.png. */
+  function gatherPackage(map) {
+    const shortest = (re) => { let p = null; for (const k of map.keys()) { const m = k.match(re); if (m && (p === null || k.length - m[0].length < p.length)) p = k.slice(0, k.length - m[0].length + (m[1] ? m[1].length : 0)); } return p; };
+    const root = shortest(/(^|\/)manifest\.json$/), ap = shortest(/(^|\/)addon\.json$/);
+    const out = new Map();
+    for (const [k, v] of map) {
+      if (root !== null && k.indexOf(root) === 0) out.set(k.slice(root.length), v);
+      if (ap !== null && k.indexOf(ap) === 0) out.set('addon/' + k.slice(ap.length), v);
+    }
+    /* displacement maps: any loose image named after a phone. Files that sit outside the
+       extract and add-on folders count even when "displace" is not in the name. */
+    const inside = (k) => (root && k.indexOf(root) === 0) || (ap && k.indexOf(ap) === 0);
+    for (const [k, v] of map) {
+      if (!/\.(png|jpe?g|webp)$/i.test(k)) continue;
+      if (!/displac|dispalc|dmap/i.test(k) && (inside(k) || (root === '' || ap === ''))) continue;
+      if (/(^|\/)(layers|masks|so|comps|refs)\//.test(k)) continue;
+      const base = k.split('/').pop().replace(/\.[^.]+$/, '');
+      if (/^(11-12|11-12-pro|14-15-plus|13-14-15|air|16-17e?|17p-18p|duo-\d)$/.test(base)) { out.set('dmap/' + base + '.png', v); continue; }
+      const n = norm(base).replace(/\b(displacement|displace|dispalce|dispalcement|map|maps)\b/g, ' ');
+      let key = modelKeyOf(n);
+      if (key === 'duo') { const m = n.match(/\bview (\d)\b/); key = 'duo-' + (m ? m[1] : 1); }
+      if (key) out.set('dmap/' + key + '.png', v);
+    }
+    return { files: out, hasManifest: root !== null, hasAddon: ap !== null, maps: [...out.keys()].filter((k) => k.indexOf('dmap/') === 0).length };
+  }
+
   // ------------------------------------------------------------ library
   const lib = {
     async list() { return (await idb.all('templates')).sort((a, b) => b.updatedAt - a.updatedAt); },
@@ -388,12 +435,23 @@
       let manifest;
       try { manifest = JSON.parse(await mf.text()); } catch (e) { throw new Error('manifest.json is not valid JSON'); }
       if (manifest.format !== 'grl-extract') throw new Error('This is not a GRLHOOD Extract package');
-      const probe = new E.Template(manifest, new Map());
-      const paths = probe.paths();
-      const missing = paths.filter((p) => !files.has(p));
       const name = String(manifest.doc.name || 'Mockup').replace(/\.[^.]+$/, '');
       const existing = (await idb.all('templates')).filter((t) => t.name === name)[0];
       const id = existing ? existing.id : uid('m');
+      /* the add-on (filter settings, model renders, slot contents) may come with the
+         package or be dropped later; a re-import keeps what was merged before */
+      const keep = new Map();
+      if (files.has('addon/addon.json')) {
+        let addon; try { addon = JSON.parse(await files.get('addon/addon.json').text()); } catch (e) { throw new Error('addon.json is not valid JSON'); }
+        mergeAddon(manifest, addon, null);
+      } else if (existing && existing.manifest && existing.manifest.addon) {
+        carryAddon(existing.manifest, manifest);
+      }
+      const probe = new E.Template(manifest, new Map());
+      if (existing) for (const p of probe.paths()) if (!files.has(p) && /^(addon|dmap)\//.test(p)) { const b = await idb.get('images', id + '/' + p); if (b) keep.set(p, b); }
+      for (const [k, v] of keep) files.set(k, v);
+      const paths = probe.paths();
+      const missing = paths.filter((p) => !files.has(p));
       if (existing) await idb.delPrefix('images', id + '/');
       let n = 0;
       for (const p of paths) {
@@ -407,6 +465,30 @@
       await this.save(rec);
       log.add('mockup', (existing ? 'Re-imported mockup "' : 'Imported mockup "') + name + '" (' + manifest.layers.length + ' layers, ' + rec.rig.views.length + ' views)');
       return rec;
+    },
+    /* an add-on folder and/or displacement maps dropped on a mockup that is already here */
+    async addExtras(id, files, onProgress) {
+      const rec = await idb.get('templates', id);
+      if (!rec) throw new Error('Open the mockup these files belong to first');
+      const manifest = rec.manifest;
+      let info = null;
+      if (files.has('addon/addon.json')) {
+        let addon; try { addon = JSON.parse(await files.get('addon/addon.json').text()); } catch (e) { throw new Error('addon.json is not valid JSON'); }
+        if (addon.doc && manifest.doc && addon.doc.name && addon.doc.name !== manifest.doc.name) throw new Error('This add-on was made from "' + addon.doc.name + '", not from "' + manifest.doc.name + '"');
+        info = mergeAddon(manifest, addon, null);
+      }
+      const paths = new E.Template(manifest, new Map()).paths();
+      const put = paths.filter((p) => files.has(p));
+      let n = 0;
+      for (const p of put) { await idb.put('images', files.get(p), id + '/' + p); if (onProgress) onProgress(++n, put.length); }
+      const missing = [];
+      for (const p of paths) if (!(await idb.has('images', id + '/' + p))) missing.push(p);
+      rec.missing = missing;
+      rec.rig = autoRig(manifest, rec.rig);
+      if (rec.cloud) rec.cloud = Object.assign({}, rec.cloud, { dirty: true });
+      await this.save(rec);
+      log.add('mockup', 'Updated mockup "' + rec.name + '": ' + put.length + ' file(s) added' + (info ? ', ' + info.filters + ' filter(s), ' + info.refs + ' model render(s)' : ''));
+      return { rec, added: put.length, info };
     },
     async importDemo(onProgress) {
       const base = 'demo/';
@@ -662,6 +744,49 @@
     return res;
   }
 
+  // ---------------------------------------- print files kept in Dropbox
+  /* The Photoshop plugin saved every design's print file to Dropbox as
+     "{title} {sku}_PRINT.jpg" or "{sku}__{title}__{colour}__FLAT.png". */
+  const dbxArg = (o) => JSON.stringify(o).replace(/[\u007f-\uffff]/g, (c) => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
+  async function dropboxFindPrint(token, sku) {
+    const r = await fetch('https://api.dropboxapi.com/2/files/search_v2', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: String(sku), options: { filename_only: true, max_results: 100 } })
+    });
+    if (!r.ok) throw new Error('Dropbox search failed (' + r.status + ')');
+    const j = await r.json(), own = new RegExp('(^|[^0-9])' + sku + '([^0-9]|$)');
+    const hits = (j.matches || []).map((m) => m.metadata && m.metadata.metadata).filter((m) => m && m['.tag'] === 'file' && own.test(m.name) && /(__FLAT|_PRINT)\.(png|jpe?g)$/i.test(m.name));
+    hits.sort((p, q) => (/\.png$/i.test(q.name) - /\.png$/i.test(p.name)) || (String(q.server_modified || '') > String(p.server_modified || '') ? 1 : -1));
+    return hits[0] || null;
+  }
+  async function dropboxDownload(token, path) {
+    const r = await fetch('https://content.dropboxapi.com/2/files/download', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Dropbox-API-Arg': dbxArg({ path }) } });
+    if (!r.ok) throw new Error('Dropbox download failed (' + r.status + ')');
+    return r.blob();
+  }
+  /* Re-renders model images a product already has and swaps them in place: same
+     image id, position, alt text and file name. `items` come from /product/media. */
+  async function replaceModelImages(T, product, art, items, on) {
+    const draft = { title: product.title, art, place: {}, bg: (product.design && product.design.bg) || '', device: (product.design && product.design.device) || '', rev: Math.random() };
+    slotKeys(T.rig).forEach((k) => { draft.place[k] = (product.design && product.design.place && product.design.place[k]) || { fit: 'contain', scale: 1 }; });
+    const s = settings.get(), slots = slotCanvases(T, draft, 1), cache = new Map(), files = [];
+    for (const it of items) {
+      const view = T.rig.views.filter((v) => v.kind === 'model' && v.group === it.model)[0];
+      if (!view) continue;
+      on('Rendering ' + it.model);
+      const canvas = E.render(T.tpl, viewState(T, view, { slots, bg: draft.bg, device: draft.device, cache }), { scale: 1 });
+      const type = /\.jpe?g$/i.test(it.name) ? 'image/jpeg' : /\.png$/i.test(it.name) ? 'image/png' : 'image/webp';
+      const enc = type === 'image/png' ? { blob: await E.toBlob(canvas, 'image/png') } : await E.encodeForStore(canvas, { maxWidth: s.maxWidth, minKB: s.minKB, maxKB: s.maxKB, type });
+      files.push({ id: it.id, name: it.name, blob: enc.blob });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (!files.length) return 0;
+    on('Uploading ' + files.length);
+    const urls = await api.stage(files.map((f) => ({ name: f.name, blob: f.blob })), 'IMAGE');
+    const j = await api.post('/product/media/replace', { items: files.map((f, i) => ({ id: f.id, resourceUrl: urls[i] })) });
+    log.add('models', 'Replaced ' + j.replaced.length + ' model image(s) on "' + product.title + '"');
+    return j.replaced.length;
+  }
   /* adds model-specific images to a product that already exists */
   async function addModelImages(T, product, art, views, on) {
     const draft = { title: product.title, art, place: {}, bg: (product.design && product.design.bg) || '', device: (product.design && product.design.device) || '', rev: Math.random() };
@@ -677,6 +802,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, cloud, STEPS,
-    autoRig, detectModelViews, mergeAddon, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, renderViews, printFiles, publish, addModelImages, fileBase, altFor
+    autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);

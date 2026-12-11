@@ -55,7 +55,21 @@
 
   // ----------------------------------------------------------- import
   async function doImport(map) {
-    const files = UI.rootAtManifest(map);
+    const pack = G.gatherPackage(map), files = pack.files;
+    if (!pack.hasManifest) {
+      /* an add-on folder or displacement maps for the mockup that is open */
+      if (!pack.hasAddon && !pack.maps) return toast('No manifest.json in that drop. Drop the whole GRL_EXTRACT folder.', 'bad');
+      if (!S.T) return toast('Import the GRL_EXTRACT folder first, then drop the add-on and the displacement maps.', 'bad');
+      const bar2 = UI.busy('Updating the mockup');
+      try {
+        const r = await G.lib.addExtras(S.T.rec.id, files, (a, b) => bar2.set(a / b, 'Storing file ' + a + ' of ' + b));
+        await UI.refreshTemplates();
+        await UI.useTemplate(r.rec.id, true);
+        bar2.done(); UI.render();
+        toast(r.added + ' file' + (r.added === 1 ? '' : 's') + ' added to "' + r.rec.name + '"' + (r.rec.missing.length ? ' · ' + r.rec.missing.length + ' still missing' : ''), r.rec.missing.length ? 'bad' : 'ok');
+      } catch (e) { bar2.done(); toast(e.message, 'bad'); }
+      return;
+    }
     const bar = UI.busy('Importing the mockup');
     try {
       const rec = await G.lib.importPackage(files, (a, b) => bar.set(a / b, 'Storing image ' + a + ' of ' + b));
@@ -161,6 +175,10 @@
         h('b', { style: { color: 'var(--text)' } }, main + ' main and ' + model + ' model views are on. '),
         'Main views become the product gallery. Model views are the images the storefront swaps in when a shopper picks that phone. ',
         'To add a new phone: add its mockup to the PSD, run the extract again and drop the folder here. Your settings are kept. Or build the view from layers in the Layers tab.')),
+      h('div', { class: 'note' }, h('div', null,
+        h('b', { style: { color: 'var(--text)' } }, G.MAIN_MOCKUP_MODELS.join(', ') + ' use the main mockup. '),
+        'Their images are the main gallery views every product already has, so they need no model view and nothing is uploaded again for them. ',
+        'The storefront shows a model view only for the keys it knows (' + G.LIVE_MODEL_GROUPS.join(', ') + '). Views for other phones stay off until the store theme supports them.')),
       grid, keys);
   }
 

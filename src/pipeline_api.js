@@ -259,10 +259,22 @@ function mountPipeline(app) {
             nodes{ id title handle status createdAt
               featuredMedia{ preview{ image{ url(transform:{maxWidth:240}) } } }
               variants(first:1){ nodes{ sku } }
-              media(first:40){ nodes{ alt } }
+              media(first:40){ pageInfo{ hasNextPage endCursor } nodes{ alt } }
               design: metafield(namespace:"custom", key:"grl_design"){ value }
               groups: metafield(namespace:"custom", key:"collection_group"){ value } } } }`,
             { c: req.query.cursor || null, q: req.query.q || null });
+        /* multi-colour products carry more than one page of images, and their model
+           images sit at the end: read the rest so none are reported as missing */
+        for (const p of d.products.nodes) {
+            let c = p.media.pageInfo.hasNextPage ? p.media.pageInfo.endCursor : null, guard = 0;
+            while (c && guard++ < 10) {
+                const more = await gql(`query($id:ID!,$c:String){ product(id:$id){ media(first:250, after:$c){ pageInfo{ hasNextPage endCursor } nodes{ alt } } } }`, { id: p.id, c });
+                const m = more.product && more.product.media;
+                if (!m) break;
+                p.media.nodes.push(...m.nodes);
+                c = m.pageInfo.hasNextPage ? m.pageInfo.endCursor : null;
+            }
+        }
         const s = await shop();
         return {
             next: d.products.pageInfo.hasNextPage ? d.products.pageInfo.endCursor : null,
@@ -304,6 +316,42 @@ function mountPipeline(app) {
             { pid: req.body.productId, m: media });
         fail(d.productCreateMedia.mediaUserErrors, 'attach images');
         return { mediaIds: d.productCreateMedia.media.map((m) => m.id) };
+    }));
+
+    /* every image of one product, in gallery order, with its model / colour tags */
+    r.get('/product/media', h(async (req) => {
+        const id = String(req.query.id || '');
+        if (!id) throw new Error('product id missing');
+        const out = []; let cursor = null, guard = 0, title = '', variants = [];
+        do {
+            const d = await gql(`query($id:ID!,$c:String){ product(id:$id){ title
+                variants(first:100){ nodes{ sku title } }
+                media(first:100, after:$c){ pageInfo{ hasNextPage endCursor }
+                  nodes{ id alt mediaContentType ... on MediaImage{ image{ url width height } } } } } }`, { id, c: cursor });
+            if (!d.product) throw new Error('product not found');
+            title = d.product.title; variants = d.product.variants.nodes;
+            d.product.media.nodes.forEach((m) => {
+                const alt = m.alt || '', url = m.image ? m.image.url : '';
+                const mm = alt.match(/\[grl-model:([^\]]+)\]/i), cm = alt.match(/\[grl-color:([^\]]+)\]/i);
+                const name = url.split('?')[0].split('/').pop();
+                const sku = (name.match(/^(\d{3,})__/) || [])[1] || '';
+                out.push({ id: m.id, position: out.length, alt, url, name, width: m.image ? m.image.width : 0, height: m.image ? m.image.height : 0,
+                    model: mm ? mm[1].toLowerCase() : '', color: cm ? cm[1] : '', sku });
+            });
+            cursor = d.product.media.pageInfo.hasNextPage ? d.product.media.pageInfo.endCursor : null;
+        } while (cursor && guard++ < 10);
+        return { title, variants, media: out };
+    }));
+
+    /* swaps the picture of existing gallery images in place: same media id, same
+       position, same alt text and same file name, so nothing else has to change */
+    r.post('/product/media/replace', h(async (req) => {
+        const items = (req.body.items || []).filter((i) => i && i.id && i.resourceUrl);
+        if (!items.length) throw new Error('nothing to replace');
+        const d = await gql(`mutation($f:[FileUpdateInput!]!){ fileUpdate(files:$f){ files{ id fileStatus } userErrors{ field message code } } }`,
+            { f: items.map((i) => ({ id: i.id, originalSource: i.resourceUrl })) });
+        fail(d.fileUpdate.userErrors, 'replace images');
+        return { replaced: d.fileUpdate.files.map((f) => f.id) };
     }));
 
     r.post('/product/sku', h(async (req) => {

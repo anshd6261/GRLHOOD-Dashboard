@@ -494,6 +494,11 @@
     return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
   }
   /* returns { luts:[r,g,b] } or { fn:(r,g,b)->[r,g,b] (0..255) } or null when unsupported */
+  /* tone response of "Light" adjustments at full strength, sampled every 16 levels
+     (0, 16 … 240, 255). Key: exposure, centre, whites, blacks, highlights, shadows. */
+  const LIGHT_MEASURED = {
+    '0.12,-44,-1,14,9,-8': [13.2, 28.9, 44.7, 64.8, 81.8, 99.4, 116.1, 131.6, 147.2, 163.1, 178.6, 188.4, 198.9, 212.1, 227.9, 241.7, 255.0]
+  };
   function buildAdjustment(L) {
     const a = Array.isArray(L.adj) ? L.adj[0] : L.adj;
     if (!a) return null;
@@ -542,6 +547,17 @@
       const n = Math.max(2, a.levels || 4), l = new Uint8ClampedArray(256);
       for (let i = 0; i < 256; i++) l[i] = Math.floor(i / 256 * n) / (n - 1) * 255;
       return { luts: [l, l, l] };
+    }
+    if (type === 'brightnessEvent' && enumVal(a.brightnessMode) === 'brightnessModeLight') {
+      /* the "Light" adjustment (exposure / whites / blacks / highlights / shadows):
+         only settings whose response was measured against Photoshop are applied;
+         anything else is left alone and reported, never guessed. */
+      const sig = [a.brightnessExposure, a.center, a.brightnessWhites, a.brightnessBlacks, a.brightnessHighlights, a.brightnessShadows].map((v) => +v || 0).join(',');
+      const kn = LIGHT_MEASURED[sig];
+      if (!kn) return null;
+      const l = new Uint8ClampedArray(256);
+      for (let i = 0; i < 256; i++) { const n = Math.min(15, i >> 4), t = (i - n * 16) / (n === 15 ? 15 : 16); l[i] = kn[n] + (kn[n + 1] - kn[n]) * t; }
+      return { luts: [l, l, l], measured: true };
     }
     if (type === 'brightnessEvent') {
       const br = a.brightness || 0, ct = a.center || 0, l = new Uint8ClampedArray(256);
