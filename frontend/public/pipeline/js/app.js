@@ -298,7 +298,7 @@
 
     const tools = h('div', { class: 'card stack s' },
       h('h2', null, 'Tools'),
-      h('div', { class: 'row wrap' },
+      h('div', { class: 'stack s', style: { alignItems: 'stretch' } },
         h('a', { class: 'btn', href: 'extract/grlhood-extract.jsx', download: 'grlhood-extract.jsx' }, icon('down'), 'Photoshop extract script'),
         h('button', { class: 'btn danger', onclick: async () => {
           if (!confirm('Remove every mockup stored on this device? Mockups saved to the cloud stay there.')) return;
@@ -309,7 +309,7 @@
 
     return page('Settings', 'Where this device talks to Shopify, and the words the storefront filters by.', null,
       h('div', { class: 'stack big' },
-        h('div', { class: 'grid g2' }, conn, tools),
+        h('div', { class: 'grid g-side' }, conn, tools),
         defaults,
         h('div', { class: 'stack s' },
           h('div', { class: 'secthead' }, h('h3', null, 'Storefront vocabulary'), h('span', { class: 'sub' }, 'Shared by every device')),

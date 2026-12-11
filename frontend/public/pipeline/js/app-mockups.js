@@ -261,7 +261,7 @@
     return h('div', { class: 'split' },
       h('div', { class: 'card flat' }, h('div', { class: 'row between', style: { padding: '16px 16px 8px' } }, h('h2', null, 'Layers'), h('span', { class: 'small mute' }, tpl.m.layers.length + ' layers · eye shows or hides, Solo isolates a group')), tree),
       h('div', { class: 'stack m sticky' },
-        h('div', { class: 'shot checker' }, cv),
+        h('div', { class: 'pic checker' }, cv),
         h('div', { class: 'card stack m' },
           field('Start from view', baseSel),
           h('div', { class: 'row' },
@@ -288,8 +288,8 @@
     return h('div', { class: 'stack' },
       h('div', { class: 'card flat' }, h('div', { style: { padding: '24px 24px 8px' } }, h('h2', null, 'Design slots'),
         h('p', { class: 'sub small', style: { marginTop: '6px' } }, 'Smart objects that receive the artwork.')),
-        rows.length ? h('table', { class: 't' }, h('tbody', null, rows)) : h('div', { style: { padding: '8px 24px 24px' }, class: 'mute' }, 'No smart objects were found in this mockup.')),
-      h('div', { class: 'grid g2' },
+        rows.length ? h('table', { class: 't' }, h('tbody', null, rows)) : h('div', { class: 'mute' }, 'No smart objects were found in this mockup.')),
+      h('div', { class: 'grid g2 even' },
         h('div', { class: 'card stack m' }, h('h2', null, 'Phone colours'),
           dev.colors.length ? h('div', { class: 'chips' }, dev.colors.map((c) => h('button', { class: 'chip' + (dev.selected === c ? ' on' : ''), onclick: () => { dev.selected = c; saveSoon(); UI.render(); } }, c)))
             : h('p', { class: 'mute small' }, 'None found. Name a group "' + G.settings.get().deviceGroup + '" in the PSD and put one folder per phone colour inside it.'),
@@ -317,7 +317,7 @@
       M.cmp = v.id;
       const mine = E.render(tpl, G.viewState(T, v, { slots: G.placeholderSlots(T) }), { scale: 1 });
       const ref = tpl.img(v.ref), d = E.diff(mine, ref, true);
-      const fig = (src, cap) => { const c = h('canvas'); if (src instanceof ImageBitmap) { c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); } else paint(c, src); return h('figure', null, h('div', { class: 'shot checker' }, c), h('figcaption', null, cap)); };
+      const fig = (src, cap) => { const c = h('canvas'); if (src instanceof ImageBitmap) { c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); } else paint(c, src); return h('figure', null, h('div', { class: 'pic checker' }, c), h('figcaption', null, cap)); };
       viewer.replaceChildren(h('div', { class: 'card stack m' }, h('div', { class: 'row between' }, h('h2', null, v.name), h('span', { class: 'badge ' + fidClass(d.match) }, pct(d.match) + ' of pixels match')),
         h('div', { class: 'cmp' }, fig(mine, 'Pipeline'), fig(ref, 'Photoshop'), fig(d.map, 'Difference (pink = different)'))));
     };
@@ -354,7 +354,7 @@
       h('div', { class: 'card flat' },
         h('div', { class: 'row between', style: { padding: '24px 24px 16px' } }, h('div', null, h('h2', null, 'Accuracy'), h('p', { class: 'sub small', style: { marginTop: '6px', maxWidth: '64ch' } }, 'Compares each view with Photoshop\'s render.')), run),
         refViews.length ? h('table', { class: 't' }, h('thead', null, h('tr', null, h('th', null, 'View'), h('th', null, 'Case'), h('th', null, 'With design placed'), h('th', null, 'Layers only'), h('th', null, 'Reading'))), tbody)
-          : h('div', { class: 'mute', style: { padding: '0 24px 24px' } }, 'No Photoshop reference pictures in this package.')),
+          : h('div', { class: 'mute' }, 'No Photoshop reference pictures in this package.')),
       viewer,
       h('div', { class: 'card stack m' }, h('div', { class: 'row between' }, h('h2', null, 'Health'), h('span', { class: 'badge ' + (issues.some((i) => i.level === 'error') ? 'bad' : issues.some((i) => i.level === 'warn') ? 'warn' : 'ok') }, issues.length ? issues.length + ' finding' + (issues.length === 1 ? '' : 's') : 'Nothing to report')),
         issues.length ? h('div', { class: 'feed' }, issues.map((i) => h('div', null, h('span', { class: 'badge ' + lv[i.level][0], style: { width: '64px', justifyContent: 'center', flex: 'none' } }, lv[i.level][1]), h('span', null, i.name ? h('b', null, i.name + ': ') : null, i.msg))))
@@ -397,6 +397,6 @@
       h('div', { class: 'stack big' },
         h('div', { class: 'row wrap between' }, h('div', { class: 'row wrap' }, tabs, picker), removeRow),
         h('div', { class: 'stack' }, body),
-        h('div', { class: 'grid g2' }, importer(true), cloudCard())));
+        h('div', { class: 'grid g2 even' }, importer(true), cloudCard())));
   };
 })();

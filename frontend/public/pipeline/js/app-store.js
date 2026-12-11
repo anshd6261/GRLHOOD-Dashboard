@@ -161,7 +161,7 @@
           h('div', { style: { minWidth: 0 } }, h('a', { href: p.admin, target: '_blank', rel: 'noopener', style: { fontWeight: 600, textDecoration: 'none' } }, p.title), h('div', { class: 'small mute' }, (p.groups || []).join(' · ') || 'No collection')))),
         h('td', { class: 'mono' }, p.sku || '—'),
         h('td', null, h('span', { class: 'badge ' + (p.status === 'ACTIVE' ? 'ok' : p.status === 'DRAFT' ? 'warn' : '') }, p.status.charAt(0) + p.status.slice(1).toLowerCase())),
-        h('td', null, h('div', { class: 'row', style: { gap: '6px' } }, keys.length ? keys.map((k) => h('span', { class: 'badge ' + (p.models[k] ? 'ok' : '') }, k)) : Object.keys(p.models).map((k) => h('span', { class: 'badge ok' }, k)))),
+        h('td', null, h('div', { class: 'row wrap', style: { gap: '6px', maxWidth: '300px' } }, keys.length ? keys.map((k) => h('span', { class: 'badge ' + (p.models[k] ? 'ok' : '') }, k)) : Object.keys(p.models).map((k) => h('span', { class: 'badge ok' }, k)))),
         h('td', null, p.design ? h('span', { class: 'badge pink', title: 'The print file is saved with the product, so new images can be rendered any time' }, 'Print file saved') : h('span', { class: 'mute small' }, 'No print file')),
         h('td', { style: { textAlign: 'right' } }, miss.length && T ? (p.design && p.design.flat
           ? h('button', { class: 'btn sm', onclick: () => addModels([{ p }]) }, 'Add ' + miss.length + ' image' + (miss.length === 1 ? '' : 's'))
@@ -169,7 +169,7 @@
     });
     const bulk = !T || !views.length
       ? h('div', { class: 'note info' }, T ? 'The active mockup has no model views.' : 'Import a mockup first.')
-      : h('div', { class: 'grid g2' },
+      : h('div', { class: 'grid g2 even' },
         h('div', { class: 'card stack m' }, h('h2', null, 'Products with a saved print file'),
           h('p', { class: 'sub small' }, ready.length ? ready.length + ' product' + (ready.length === 1 ? '' : 's') + ' missing model images.' : 'Nothing missing.'),
           h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !ready.length, onclick: () => addModels(ready.map((p) => ({ p }))) }, 'Render the missing images'))),
@@ -184,10 +184,10 @@
     return page('Products', '',
       h('button', { class: 'btn pri', onclick: () => UI.go('create') }, icon('create'), 'New product'),
       h('div', { class: 'stack' }, redoCard(T), bulk,
-        h('div', { class: 'card flat' },
-          h('div', { class: 'row between', style: { padding: '16px 16px 16px 24px' } }, h('h2', null, P.loaded ? P.list.length + (P.next ? '+' : '') + ' products' : 'Products'), search),
-          P.err ? h('div', { class: 'note bad', style: { margin: '0 24px 24px' } }, P.err)
-            : !P.loaded ? h('div', { class: 'mute', style: { padding: '0 24px 24px' } }, 'Loading…')
+        h('div', { class: 'card flat stack s' },
+          h('div', { class: 'row between' }, h('h2', null, P.loaded ? P.list.length + (P.next ? '+' : '') + ' products' : 'Products'), search),
+          P.err ? h('div', { class: 'note bad' }, P.err)
+            : !P.loaded ? h('div', { class: 'mute' }, 'Loading…')
               : h('div', { style: { overflowX: 'auto' } }, h('table', { class: 't' }, h('thead', null, h('tr', null, h('th', null, 'Product'), h('th', null, 'SKU'), h('th', null, 'Status'), h('th', null, 'Model images'), h('th', null, 'Design'), h('th', null, ''))), h('tbody', null, rows)))),
         P.next ? h('div', { class: 'row', style: { justifyContent: 'center' } }, h('button', { class: 'btn', disabled: P.loading, onclick: () => loadProducts(false) }, P.loading ? 'Loading…' : 'Load more')) : null));
   };
@@ -351,11 +351,11 @@
     const N = { brand: Mo.brand, name: '', cases: { armoured: true, slim: true, glass: true, silicone: true }, isNew: true };
     const nameIn = h('input', { class: 'in', placeholder: 'iPhone 18 Air', oninput: (e) => { N.name = e.target.value; } });
     const addCard = h('div', { class: 'card stack m' }, h('h2', null, 'Add a phone'),
-      h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(140px, 200px) minmax(0, 1fr)', gap: '16px' } },
+      h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(160px, 240px) minmax(0, 1fr)', gap: '18px' } },
         field('Brand', UI.select(data.brands, N.brand, (v) => { N.brand = v; }, 'in')),
         field('Model name', nameIn, '')),
-      h('div', { class: 'row between' },
-        h('div', { class: 'row' }, h('span', { class: 'small mute' }, 'Case types'), h('div', { class: 'chips' }, CT.map(([k, label]) => { const b = h('button', { class: 'chip on', onclick: () => { N.cases[k] = !N.cases[k]; b.classList.toggle('on', N.cases[k]); } }, label); return b; })),
+      h('div', { class: 'row wrap between' },
+        h('div', { class: 'row wrap' }, h('span', { class: 'small mute' }, 'Case types'), h('div', { class: 'chips' }, CT.map(([k, label]) => { const b = h('button', { class: 'chip on', onclick: () => { N.cases[k] = !N.cases[k]; b.classList.toggle('on', N.cases[k]); } }, label); return b; })),
           (() => { const b = h('button', { class: 'chip on', onclick: () => { N.isNew = !N.isNew; b.classList.toggle('on', N.isNew); } }, 'Tag as NEW'); return b; })()),
         h('button', { class: 'btn', onclick: () => {
           const name = N.name.replace(/[,|]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -392,8 +392,8 @@
         pending.length ? h('div', { class: 'card stack s' }, h('div', { class: 'row between' }, h('h2', null, 'Not published yet'), h('button', { class: 'btn sm ghost', onclick: () => { Mo.W = cleanCfg(live); UI.render(); } }, 'Discard')),
           h('div', { class: 'chips' }, pending.map((t) => h('span', { class: 'chip' }, t)))) : null,
         addCard,
-        h('div', { class: 'card flat' },
-          h('div', { class: 'row between', style: { padding: '16px 16px 8px 24px' } },
+        h('div', { class: 'card flat stack s' },
+          h('div', { class: 'row between', style: { alignItems: 'flex-start' } },
             h('div', { class: 'chips' }, data.brands.map((b) => h('button', { class: 'chip' + (b === Mo.brand ? ' on' : ''), onclick: () => { Mo.brand = b; UI.render(); } }, b))),
             h('input', { class: 'in sm', placeholder: 'Find a model', value: Mo.q, style: { maxWidth: '220px' }, oninput: (e) => { Mo.q = e.target.value; clearTimeout(Mo.t); Mo.t = setTimeout(() => { UI.render(); const i = document.querySelector('#main input[placeholder="Find a model"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); } })),
           h('div', { style: { overflowX: 'auto' } }, h('table', { class: 't' },

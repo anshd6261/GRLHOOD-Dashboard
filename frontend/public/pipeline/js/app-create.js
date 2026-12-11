@@ -183,7 +183,7 @@
     };
     draw();
     const tabs = seg(ADJ_GROUPS.map((g) => g[0]), adjTab, (t) => { adjTab = t; draw(); });
-    const looks = h('div', { class: 'chips' }, LOOKS.map(([name, preset]) => h('button', {
+    const looks = h('div', { class: 'chips grid4' }, LOOKS.map(([name, preset]) => h('button', {
       class: 'chip', type: 'button',
       onclick: () => { const a = get(); Object.keys(E.ADJ).forEach((k) => { a[k] = 0; }); Object.keys(preset).forEach((k) => { a[k] = preset[k]; }); draw(); onChange(); }
     }, name)));
@@ -203,7 +203,7 @@
       cv.width = Math.round(L.img.width * k); cv.height = Math.round(L.img.height * k);
       cv.getContext('2d').drawImage(L.img, 0, 0, cv.width, cv.height);
       return h('figure', { class: 'artcard' },
-        h('div', { class: 'shot checker' }, cv),
+        h('div', { class: 'pic checker' }, cv),
         h('figcaption', null,
           h('b', null, L.name),
           h('span', { class: 'mono dim' }, L.img.width + ' × ' + L.img.height),
@@ -217,10 +217,12 @@
         field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; if (nextBtn) nextBtn.disabled = !ready(); } })),
         S.templates.length > 1
           ? field('Mockup', UI.select(S.templates.map((t) => [t.id, t.name]), T.rec.id, async (id) => { await UI.useTemplate(id, true); C.place = {}; C.viewIds = null; C.slot = ''; UI.render(); }, 'in'))
-          : h('dl', { class: 'kv' }, h('dt', null, 'Mockup'), h('dd', null, T.rec.name), h('dt', null, 'Views'), h('dd', null, G.sortedViews(T.rig, true).length + ' on')),
-        sh ? h('dl', { class: 'kv' },
-          h('dt', null, 'Print area'), h('dd', { class: 'mono' }, sh.size.w + ' × ' + sh.size.h),
-          h('dt', null, 'Sharpness'), h('dd', null, h('span', { class: 'badge ' + (sh.ok ? 'ok' : 'warn') }, sh.ok ? 'Sharp at print size' : 'Enlarged ' + sh.need.toFixed(1) + '×'))) : null,
+          : h('div', { class: 'kv' },
+            h('div', { class: 'ln' }, h('span', null, 'Mockup'), h('b', null, T.rec.name)),
+            h('div', { class: 'ln' }, h('span', null, 'Views'), h('b', null, G.sortedViews(T.rig, true).length + ' on'))),
+        sh ? h('div', { class: 'kv' },
+          h('div', { class: 'ln' }, h('span', null, 'Print area'), h('b', null, sh.size.w + ' × ' + sh.size.h)),
+          h('div', { class: 'ln' }, h('span', null, 'Sharpness'), h('span', { class: 'badge ' + (sh.ok ? 'ok' : 'warn') }, sh.ok ? 'Sharp at print size' : 'Enlarged ' + sh.need.toFixed(1) + '×'))) : null,
         (() => { nextBtn = h('button', { class: 'btn pri wide', disabled: !ready(), onclick: () => go(1) }, 'Design the case'); return nextBtn; })()));
     return h('div', { class: 'split' }, left, right);
   }
@@ -238,7 +240,8 @@
     const P = () => placeOf(C.slot, C.sel);
     let size = T.tpl.slotSize(C.slot);
     const cv = h('canvas'), pv = h('canvas', { width: 8, height: 10 });
-    const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv, h('span', { class: 'hint' }, 'Drag to move · scroll to resize · arrows nudge'));
+    const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv);
+    const hint = h('span', { class: 'hint' }, 'Drag to move · scroll to resize · arrows nudge');
     let raf = 0, pvTimer = 0;
     const drawStage = () => {
       const cssW = stage.clientWidth || 520, dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -379,7 +382,7 @@
     const onResize = () => { if (!document.body.contains(stage)) return window.removeEventListener('resize', onResize); fitStage(); drawStage(); };
     window.addEventListener('resize', onResize);
     fitStage();
-    return h('div', { class: 'split wide-left' }, h('div', { class: 'stagewrap' }, stage), right);
+    return h('div', { class: 'split wide-left' }, h('div', { class: 'stagewrap' }, stage, hint), right);
   }
   let designTab = 'Transform';
   function chosenOrAll(T) {
@@ -460,8 +463,8 @@
     const onChange = () => { C.result = null; clearTimeout(timer); timer = setTimeout(apply, 60); };
     const left = h('div', { class: 'stack' },
       h('div', { class: 'ba' },
-        h('figure', null, h('div', { class: 'shot checker' }, before), h('figcaption', null, 'Before')),
-        h('figure', null, h('div', { class: 'shot checker' }, after), h('figcaption', null, 'After'))),
+        h('figure', null, h('div', { class: 'pic checker' }, before), h('figcaption', null, 'Before')),
+        h('figure', null, h('div', { class: 'pic checker' }, after), h('figcaption', null, 'After'))),
       views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; renderRaw(); }, 'in') : null);
     const side = h('aside', { class: 'rail' },
       h('div', { class: 'stack xs' }, h('h3', null, 'Final touches'), h('p', { class: 'dim small' }, 'Applied to every exported image, on top of the mockup.')),
@@ -569,13 +572,13 @@
     if (!C.descTouched) C.descriptionHtml = buildDescription(T);
 
     const seoTitleIn = h('input', { class: 'in', value: C.seoTitle, oninput: (e) => { C.seoTitle = e.target.value; C.seoTouched = true; count1(); } });
-    const seoDescIn = h('textarea', { class: 'in area', rows: '3', oninput: (e) => { C.seoDescription = e.target.value; C.seoTouched = true; count2(); } });
+    const seoDescIn = h('textarea', { class: 'in', rows: '3', oninput: (e) => { C.seoDescription = e.target.value; C.seoTouched = true; count2(); } });
     seoDescIn.value = C.seoDescription;
     const c1 = h('small', { class: 'cnt' }), c2 = h('small', { class: 'cnt' });
     const count1 = () => { const n = C.seoTitle.length; c1.textContent = n + ' / 60'; c1.className = 'cnt ' + (n > 60 ? 'bad' : n < 35 ? 'warn' : 'ok'); };
     const count2 = () => { const n = C.seoDescription.length; c2.textContent = n + ' / 155'; c2.className = 'cnt ' + (n > 155 ? 'bad' : n < 70 ? 'warn' : 'ok'); };
     count1(); count2();
-    const descIn = h('textarea', { class: 'in area mono', rows: '10', oninput: (e) => { C.descriptionHtml = e.target.value; C.descTouched = true; } });
+    const descIn = h('textarea', { class: 'in mono', rows: '10', oninput: (e) => { C.descriptionHtml = e.target.value; C.descTouched = true; } });
     descIn.value = C.descriptionHtml;
     const handleIn = h('input', { class: 'in mono', value: C.handle, oninput: (e) => { C.handle = slugify(e.target.value); } });
 
