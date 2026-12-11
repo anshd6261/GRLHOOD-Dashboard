@@ -31,10 +31,17 @@
     templateHandle: 'template-case',
     slotPrimary: 'armoured design', slotSecondary: 'glass design',
     deviceGroup: 'device', bgLayer: 'BACKGROUND COLOR ELEMENT LINKED',
-    maxWidth: 1080, minKB: 100, maxKB: 120, printQuality: 1
+    maxWidth: 1080, minKB: 180, maxKB: 240, printQuality: 1
   };
   const settings = {
-    get() { try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('grl_pipe_settings') || '{}')); } catch (e) { return Object.assign({}, DEFAULTS); } },
+    get() {
+      try {
+        const s = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('grl_pipe_settings') || '{}'));
+        /* the first version capped images at 100-120 KB, well under what the store's own images weigh */
+        if (+s.minKB === 100 && +s.maxKB === 120) { s.minKB = DEFAULTS.minKB; s.maxKB = DEFAULTS.maxKB; }
+        return s;
+      } catch (e) { return Object.assign({}, DEFAULTS); }
+    },
     set(patch) { const s = Object.assign(this.get(), patch); try { localStorage.setItem('grl_pipe_settings', JSON.stringify(s)); } catch (e) { } return s; }
   };
   const log = {
@@ -193,7 +200,7 @@
     const comps = manifest.comps || [];
     comps.forEach((c, i) => {
       rig.views.push({
-        id: 'c' + i, name: c.name, case: caseOf(c.name), num: viewNum(c.name), on: true, kind: 'main', group: '',
+        id: 'c' + i, name: c.name, case: caseOf(c.name), num: viewNum(c.name), on: true, kind: 'main', group: '', auto: /auto-setup/i.test(c.comment || ''),
         vis: c.vis || {}, moved: c.moved || {}, look: c.look || {}, ref: c.ref || '', source: 'comp'
       });
     });
@@ -201,15 +208,12 @@
       const vis = {}; manifest.layers.forEach((l) => { vis[l.id] = l.visible ? 1 : 0; });
       rig.views.push({ id: 'base', name: 'Document', case: 'Other', num: 1, on: true, kind: 'main', group: '', vis, moved: {}, look: {}, ref: (manifest.base && manifest.base.ref) || '', source: 'base' });
     }
-    /* a PSD often keeps older comps next to the ones in use ("1nd VIEW ARMORED" beside
-       "1 Armoured"). When the store-named set is there, only that set starts switched on. */
-    const named = rig.views.filter((v) => /^\d+\s+(double\s+)?(armou?red|glass|slim snap|magsafe armou?red)(\s+case)?$/i.test(String(v.name).trim()));
-    if (named.length >= 4 && named.length < rig.views.length) rig.views.forEach((v) => { if (named.indexOf(v) < 0) v.on = false; });
-    detectModelViews(manifest, rig).forEach((v) => {
-      /* the storefront gallery only swaps in the image groups it knows */
-      if (LIVE_MODEL_GROUPS.indexOf(v.group) < 0) v.on = false;
-      rig.views.push(v);
-    });
+    /* The old plugin added its own "auto-setup" comps next to the hand-made ones, and some
+       of those are empty or half built. A hand-made comp wins for its case type and number;
+       an auto-setup comp starts switched on only where there is no hand-made one. */
+    const hand = new Set(rig.views.filter((v) => !v.auto).map((v) => v.case + '#' + v.num));
+    rig.views.forEach((v) => { if (v.auto && hand.has(v.case + '#' + v.num)) v.on = false; });
+    detectModelViews(manifest, rig).forEach((v) => { rig.views.push(v); });
     if (old) {
       /* keep what the user set up when a mockup is re-imported */
       for (const k in rig.slots) if (old.slots && old.slots[k] && !rig.slots[k].same) rig.slots[k].role = old.slots[k].role;
@@ -242,7 +246,9 @@
     { key: 'air', label: 'iPhone Air', test: /\bair\b/ }
   ];
   /* image groups the live theme's product gallery understands today */
-  const LIVE_MODEL_GROUPS = ['16-17', '17p-18p', 'duo-1', 'duo-2'];
+  /* image order of the model views: the four groups older products already carry keep
+     their numbers (901-904), the newer phones follow */
+  const LIVE_MODEL_GROUPS = ['16-17', '17p-18p', 'duo-1', 'duo-2', '16-17e', 'air', '14-15-plus', '13-14-15', '11-12-pro', '11-12'];
   const MAIN_MOCKUP_MODELS = ['iPhone 13 Pro', 'iPhone 14 Pro', 'iPhone 15 Pro', 'iPhone 16 Pro'];
   function modelKeyOf(name) {
     const n = norm(name);
@@ -356,8 +362,10 @@
     to.modelRefs = from.modelRefs || []; to.addon = from.addon;
   }
   function sortedViews(rig, onlyOn) {
+    /* model images keep the store's order: 16-17, 17p-18p, duo-1, duo-2, then the rest */
+    const mrank = (v) => { const i = LIVE_MODEL_GROUPS.indexOf(v.group); return i < 0 ? 99 : i; };
     return rig.views.filter((v) => !onlyOn || v.on).slice().sort((a, b) =>
-      (a.kind === 'model') - (b.kind === 'model') || caseRank(a.case) - caseRank(b.case) || a.num - b.num);
+      (a.kind === 'model') - (b.kind === 'model') || (a.kind === 'model' ? mrank(a) - mrank(b) : caseRank(a.case) - caseRank(b.case) || a.num - b.num));
   }
   /* engine state for one view */
   function viewState(T, view, opt) {

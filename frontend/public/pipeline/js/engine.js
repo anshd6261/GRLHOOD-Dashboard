@@ -296,9 +296,92 @@
     }
   }
   /* a smart-object layer's contents drawn where Photoshop puts them */
-  function drawPlaced(x, src, L, q) {
+  function drawPlaced(x, src, L, q, hq) {
     const map = L.so ? placementOf(L.so, q, src.width, src.height) : null;
-    if (map) drawMapped(x, src, map); else drawQuad(x, src, q);
+    if (map) return drawMapped(x, src, map);
+    /* a flat, upright placement at export size: resample the way Photoshop does, so the
+       artwork keeps its fine detail (the browser's own shrink is visibly softer) */
+    const dw = q[2] - q[0], dh = q[7] - q[1];
+    if (hq && SHARP.on && Math.abs(q[3] - q[1]) < 0.01 && Math.abs(q[6] - q[0]) < 0.01 && Math.abs(q[4] - q[2]) < 0.01 && Math.abs(q[5] - q[7]) < 0.01 &&
+      dw > 8 && dh > 8 && src.width / dw > 1.25 && src.height / dh > 1.25) {
+      x.drawImage(resampled(src, Math.round(dw), Math.round(dh)), q[0], q[1], dw, dh);
+      return;
+    }
+    drawQuad(x, src, q);
+  }
+  /* Lanczos-3 shrink, on premultiplied colour. Kept per source canvas and size. */
+  const SHARP = { on: true, amount: 0.15 }, sharpCache = new WeakMap();
+  function resampled(src, dw, dh) {
+    let per = sharpCache.get(src);
+    if (!per) { per = new Map(); sharpCache.set(src, per); }
+    const key = dw + 'x' + dh;
+    if (per.has(key)) return per.get(key);
+    const sw = src.width, sh = src.height;
+    /* the source may be a canvas or a decoded image: read it through a canvas either way */
+    const rc = mk(sw, sh), rx = rc.getContext('2d', { willReadFrequently: true });
+    rx.drawImage(src, 0, 0);
+    const sd = rx.getImageData(0, 0, sw, sh).data;
+    const taps = (n, m) => {
+      /* for each output pixel: first source index and its normalised weights */
+      const k = n / m, sup = 3 * Math.max(1, k), out = new Array(m);
+      for (let o = 0; o < m; o++) {
+        const c = (o + 0.5) * k - 0.5, a = Math.max(0, Math.ceil(c - sup)), b = Math.min(n - 1, Math.floor(c + sup));
+        const w = new Float32Array(b - a + 1);
+        let sum = 0;
+        for (let t = a; t <= b; t++) {
+          const d = (t - c) / Math.max(1, k), ad = Math.abs(d);
+          const v = ad < 1e-6 ? 1 : ad >= 3 ? 0 : (Math.sin(Math.PI * d) * Math.sin(Math.PI * d / 3)) / (Math.PI * Math.PI * d * d / 3);
+          w[t - a] = v; sum += v;
+        }
+        for (let t = 0; t < w.length; t++) w[t] /= sum || 1;
+        out[o] = [a, w];
+      }
+      return out;
+    };
+    const tx = taps(sw, dw), ty = taps(sh, dh);
+    const mid = new Float32Array(dw * sh * 4);
+    for (let y = 0; y < sh; y++) {
+      const row = y * sw * 4, orow = y * dw * 4;
+      for (let o = 0; o < dw; o++) {
+        const a = tx[o][0], w = tx[o][1];
+        let r = 0, g = 0, b = 0, al = 0;
+        for (let t = 0; t < w.length; t++) {
+          const p = row + (a + t) * 4, wa = w[t] * sd[p + 3] / 255;
+          r += sd[p] * wa; g += sd[p + 1] * wa; b += sd[p + 2] * wa; al += wa;
+        }
+        const q = orow + o * 4;
+        mid[q] = r; mid[q + 1] = g; mid[q + 2] = b; mid[q + 3] = al;
+      }
+    }
+    const out = mk(dw, dh), ox = ctxOf(out), id = ox.createImageData(dw, dh), od = id.data;
+    for (let o = 0; o < dh; o++) {
+      const a = ty[o][0], w = ty[o][1];
+      for (let xx = 0; xx < dw; xx++) {
+        let r = 0, g = 0, b = 0, al = 0;
+        for (let t = 0; t < w.length; t++) {
+          const p = ((a + t) * dw + xx) * 4, wt = w[t];
+          r += mid[p] * wt; g += mid[p + 1] * wt; b += mid[p + 2] * wt; al += mid[p + 3] * wt;
+        }
+        const q = (o * dw + xx) * 4, ia = al > 1e-4 ? 1 / al : 0;
+        od[q] = Math.max(0, Math.min(255, r * ia + 0.5)); od[q + 1] = Math.max(0, Math.min(255, g * ia + 0.5));
+        od[q + 2] = Math.max(0, Math.min(255, b * ia + 0.5)); od[q + 3] = Math.max(0, Math.min(255, al * 255 + 0.5));
+      }
+    }
+    if (SHARP.amount > 0) {
+      /* Photoshop sharpens a little when it shrinks ("bicubic sharper"); the amount is
+         set by matching its own renders */
+      const srcd = new Uint8ClampedArray(od), am = SHARP.amount;
+      for (let y = 1; y < dh - 1; y++) for (let xx = 1; xx < dw - 1; xx++) {
+        const q = (y * dw + xx) * 4;
+        for (let c = 0; c < 3; c++) {
+          const n = (srcd[q - 4 + c] + srcd[q + 4 + c] + srcd[q - dw * 4 + c] + srcd[q + dw * 4 + c]) / 4;
+          od[q + c] = Math.max(0, Math.min(255, srcd[q + c] + am * (srcd[q + c] - n) + 0.5));
+        }
+      }
+    }
+    ox.putImageData(id, 0, 0);
+    per.set(key, out);
+    return out;
   }
   /* Photoshop's Displace smart filter, as measured against Photoshop's own
      full-document renders: the map is stretched over the whole canvas, red moves
@@ -745,7 +828,7 @@
       if (ck && env.cache.has(ck)) return env.cache.get(ck);
       let buf = mk(W, H);
       const quad = quadOf(tpl, L, mv).map((v) => v * scale);
-      drawPlaced(ctxOf(buf), slot, L, quad);
+      drawPlaced(ctxOf(buf), slot, L, quad, scale >= 1);
       const dsp = L.so.displace, dmap = dsp && dsp.enabled !== false && !env.noFilters ? tpl.img(dsp.map) : null;
       if (dmap) buf = displaceCanvas(buf, dmap, dsp, quad, scale);
       else if (dsp && dsp.enabled !== false && !env.noFilters && env.stats.noMap.indexOf(L.id) < 0) env.stats.noMap.push(L.id);
@@ -928,7 +1011,7 @@
   }
   /* encodes to WebP (or JPEG where WebP encoding is missing) aiming at a file-size window */
   async function encodeForStore(canvas, opt) {
-    const o = Object.assign({ maxWidth: 1080, minKB: 100, maxKB: 120, type: 'image/webp' }, opt);
+    const o = Object.assign({ maxWidth: 1080, minKB: 180, maxKB: 240, type: 'image/webp' }, opt);
     let c = canvas;
     if (c.width > o.maxWidth) {
       const k = o.maxWidth / c.width, n = mk(o.maxWidth, c.height * k);
@@ -960,6 +1043,6 @@
 
   root.GRLEngine = {
     Template, render, makeSlotCanvas, inspect, diff, encodeForStore, jpegWithDpi, toBlob, mk, ctxOf, clone,
-    psColor, hexToRgb, rgbToHex, solidFillOf, fxList, buildAdjustment, drawQuad, quadOf, drawPlaced, placementOf, quiltOf, displaceCanvas
+    psColor, hexToRgb, rgbToHex, solidFillOf, fxList, buildAdjustment, drawQuad, quadOf, drawPlaced, placementOf, quiltOf, displaceCanvas, SHARP
   };
 })(typeof window !== 'undefined' ? window : globalThis);
