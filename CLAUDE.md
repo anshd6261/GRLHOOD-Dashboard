@@ -127,8 +127,11 @@ A website that manages GRLHOOD products without Photoshop being open. Photoshop 
   - `js/app*.js` the UI, one file per group of tabs
   - `extract/grlhood-extract.jsx` Photoshop script: writes a `GRL_EXTRACT` folder (manifest.json + layer/mask/smart-object/comp PNGs) next to the PSD
   - `demo/` a small sample mockup package
+- **Live**: Vercel preview of the branch at https://grlhood-dashboard-2uu1xblqi-anshd6261s-projects.vercel.app/pipeline/ (page and `/api/pipeline/*` on one origin; set `PIPELINE_KEY` in the Vercel project to unlock Dropbox). Locally: `npm run dev` then `http://localhost:3001/pipeline/`.
 - **Backend**: `src/pipeline_api.js`, mounted from `src/server.js` at `/api/pipeline/*`. Header `x-pipeline-key` = `PIPELINE_KEY`, else `FACTORY_CLOUD_TOKEN`, else the default `grlhood`. Dropbox is refused while the server is on the default.
 - **Publish flow** (same result as the plugin): duplicate product `template-case` as a draft, upload WebP views, next SKU, variant hero images, tags/SEO/metafields, print files, Dropbox, NBE vendor image.
+- **Exports**: views publish as WebP at 1080px wide, 100-130 KB, at the best quality that fits (`encodeForStore`); the resampler is Lanczos-3 plus a 0.15 unsharp pass, calibrated against Photoshop's own renders.
+- **Mockups tab**: Views is split into "Gallery views" (every product gets these) and "Phone models" (the ten per-phone mockups, each with its storefront key).
 - **Storage**: mockups live in the browser (IndexedDB) and optionally in Shopify Files; registry in shop metafield `grl_pipeline.registry`, defaults in `grl_pipeline.config`. Raw bytes stored in Shopify Files must start with the marker `GRLBIN1\n`, otherwise Shopify re-encodes them as images.
 - **Print file link**: product metafield `custom.grl_design` (json) points at the saved print files, so model images can be re-rendered later from the Products tab.
 - **Model images**: media alt carries `[grl-model:16-17]`, `[grl-model:17p-18p]`, `[grl-model:duo-1]`, `[grl-model:duo-2]`. The theme only knows these three image groups.
