@@ -117,3 +117,28 @@ npm start            # Production
 ## Deployment
 - **Railway** (backend): auto-deploys from GitHub, static outgoing IP for RapidShyp whitelist
 - **Vercel** (frontend): auto-deploys from GitHub, set `VITE_API_URL` to Railway URL
+
+## GRLHOOD Storefront (grlhood.in Shopify theme) — standing rules from the owner
+These apply to every storefront/theme task. They were given as "remember this from now on".
+
+### How to work
+- **Edit the live theme directly** (the published "[Hyperspeed] SHOPFLO <> GRLHOOD" theme). Do not stage work on a copy unless asked.
+- Fast, simple, no errors: after every change, load the live page (mobile and desktop) and confirm it before reporting.
+- Before reporting, re-read the owner's last messages and check every item was done. Missed items are the main complaint.
+- Never touch the GripPad offer or any discount setup.
+
+### Visual rules
+- **Visual aesthetics, spacing and hierarchy matter.** Spacing around an element must be deliberate and equal on matching sides.
+- **Line things up with the header.** Mobile toolbars (phone selector, case-type pills) start at the left edge of the header logo pill and end at the right edge of the cart icon. On desktop, column content starts at the nav's left edge and the product grid ends at the cart icon's right edge.
+- **Circles and dots sit at the same distance from the left, top and bottom** of whatever holds them (active dot in a pill, badge in a bar).
+- A control nested in a rounded corner is concentric with that corner (same gap to both edges and to the curve) — e.g. the desktop flashlight button under the header's corner.
+- No shadows and no double strokes on the model selector or pills: one flat glass surface, simple.
+- No colour accents on utility controls: grey glass with white or dark icons.
+- Glass-morph style, the model-selector menu font everywhere in new UI, product card names in ALL CAPS, tag reads "NEW" and sits left of the product name.
+
+### Collection pages
+- Case types offered: Tough, Snap, Gloss, Clear. **"Tough MagSafe" is not shown in any case-type switcher.**
+- Collections are single-select. No collection pills row in the toolbar.
+- Desktop: a 35% side column holds everything (banner, phone, case type, sort, collection cards in a horizontal row, colour, design). No extra filter panel on desktop.
+- Flashlight toggle animates every visible card, one after another (100ms apart, quick and subtle).
+- No A–Z sort; Bestsellers is a sort option.
