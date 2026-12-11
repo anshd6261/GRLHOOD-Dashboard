@@ -101,10 +101,10 @@
   }
   function previewSlots(T) {
     const out = {};
-    G.slotKeys(T.rig).forEach((key) => {
+    G.renderSlotKeys(T.rig).forEach((key) => {
       const size = T.tpl.slotSize(key);
       if (!size) return;
-      const c = E.makeSlotCanvas(size, C.art, C.place[key] || {}, Math.min(1, 900 / size.w));
+      const c = E.makeSlotCanvas(size, C.art, C.place[G.placeKey(T.rig, key)] || {}, Math.min(1, 900 / size.w));
       c._v = C.rev;
       out[key] = c;
     });

@@ -283,7 +283,7 @@
   // ------------------------------------------------------------- check
   function checkTab(T) {
     const tpl = T.tpl, rig = T.rig;
-    const issues = E.inspect(tpl, G.slotKeys(rig));
+    const issues = E.inspect(tpl, G.renderSlotKeys(rig));
     (T.rec.missing || []).forEach((p) => issues.unshift({ level: 'error', name: p, msg: 'Image missing from the imported folder.' }));
     const lv = { error: ['bad', 'Problem'], warn: ['warn', 'Check'], info: ['', 'Note'] };
     const refViews = G.sortedViews(rig).filter((v) => v.ref && tpl.img(v.ref));

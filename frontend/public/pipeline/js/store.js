@@ -163,6 +163,18 @@
       else if (n.includes('design')) { role = primaryTaken ? 'secondary' : 'primary'; primaryTaken = true; }
       rig.slots[e.key] = { role, label: e.name };
     }
+    /* two smart objects with the same name and size hold the same artwork (the new
+       model mockups use a copy of the main design slot): they share one placement */
+    const sizeOf = (e) => { if (e.w && e.h) return e.w + 'x' + e.h; const l = (e.layers || []).map((i) => manifest.layers.filter((x) => x.id === i)[0]).filter((x) => x && x.so && x.so.size)[0]; return l ? Math.round(l.so.size[0]) + 'x' + Math.round(l.so.size[1]) : ''; };
+    const firstBy = {};
+    Object.keys(so).map((u) => so[u]).sort((p, q) => (q.layers || []).length - (p.layers || []).length).forEach((e) => {
+      const slot = rig.slots[e.key];
+      if (!norm(e.name).includes('design')) return;
+      const sig = norm(e.name).replace(/\b(copy|\d+)\b/g, '').replace(/\s+/g, ' ').trim() + '|' + sizeOf(e);
+      if (firstBy[sig]) { slot.same = firstBy[sig]; slot.role = rig.slots[firstBy[sig]].role; }
+      else { firstBy[sig] = e.key; if (slot.role === 'static') slot.role = 'secondary'; }
+    });
+    for (const k in rig.slots) if (!rig.slots[k].same && rig.slots[k].role === 'secondary' && !Object.keys(rig.slots).some((o) => rig.slots[o].role === 'primary')) rig.slots[k].role = 'primary';
     const byId = new Map(manifest.layers.map((l) => [l.id, l]));
     for (const l of manifest.layers) {
       if (l.kind === 'group' && new RegExp('^' + s.deviceGroup + '( colou?rs?)?$', 'i').test(String(l.name).trim())) {
@@ -170,7 +182,6 @@
         for (const c of l.children || []) {
           const ch = byId.get(c);
           if (ch && ch.kind === 'group' && rig.device.colors.indexOf(ch.name) < 0) rig.device.colors.push(ch.name);
-          if (ch && ch.kind === 'group' && ch.visible && !rig.device.selected) rig.device.selected = ch.name;
         }
       }
       if (norm(l.name) === norm(s.bgLayer) && l.raw && E.solidFillOf(l)) {
@@ -192,7 +203,8 @@
     detectModelViews(manifest, rig).forEach((v) => rig.views.push(v));
     if (old) {
       /* keep what the user set up when a mockup is re-imported */
-      for (const k in rig.slots) if (old.slots && old.slots[k]) rig.slots[k].role = old.slots[k].role;
+      for (const k in rig.slots) if (old.slots && old.slots[k] && !rig.slots[k].same) rig.slots[k].role = old.slots[k].role;
+      for (const k in rig.slots) if (rig.slots[k].same) rig.slots[k].role = rig.slots[rig.slots[k].same].role;
       const prev = new Map((old.views || []).map((v) => [v.name, v]));
       rig.views.forEach((v) => { const p = prev.get(v.name); if (p) { v.on = p.on; v.kind = p.kind; v.group = p.group; v.case = p.case; } });
       const live = new Set(manifest.layers.map((l) => String(l.id)));
@@ -206,9 +218,31 @@
     }
     return rig;
   }
-  /* Model views that used to be staged by hand in Photoshop: inside the top-level
-     "Armoured" group, the groups "iPhone 16 / 17", "iPhone 17 Pro / 18 Pro" and "Duo"
-     (View 1 / View 2). Each becomes a ready-made view tagged with its storefront key. */
+  /* Every phone model the storefront can show, and the mockup that makes its image.
+     `main` models have no mockup of their own: they use the main armoured views
+     that every product already has. */
+  const MODEL_GROUPS = [
+    { key: '17p-18p', label: 'iPhone 17 Pro / 18 Pro (and Max)', test: /\b17( pro)?\b.*\b18\b/ },
+    { key: 'duo', label: 'iPhone Duo', test: /\bduo\b/ },
+    { key: '16-17e', label: 'iPhone 16e / 17e', test: /\b16\b.*\b17e\b|\b16e\b/ },
+    { key: '16-17', label: 'iPhone 16 / 17', test: /\b16\b.*\b17\b/ },
+    { key: '11-12-pro', label: 'iPhone 11 Pro / 12 Pro', test: /\b11\b.*\b12\b.*\bpro\b/ },
+    { key: '11-12', label: 'iPhone 11 / 12', test: /\b11\b.*\b12\b/ },
+    { key: '14-15-plus', label: 'iPhone 14 Plus / 15 Plus', test: /\b14\b.*\b15\b.*\bplus\b/ },
+    { key: '13-14-15', label: 'iPhone 13 / 14 / 15', test: /\b13\b.*\b14\b.*\b15\b|\b14\b.*\b15\b.*\b13\b/ },
+    { key: 'air', label: 'iPhone Air', test: /\bair\b/ }
+  ];
+  const MAIN_MOCKUP_MODELS = ['iPhone 13 Pro', 'iPhone 14 Pro', 'iPhone 15 Pro', 'iPhone 16 Pro'];
+  function modelKeyOf(name) {
+    const n = norm(name);
+    for (const g of MODEL_GROUPS) if (g.test.test(n)) return g.key;
+    return n.replace(/\biphone\b/g, '').trim().replace(/\s+/g, '-');
+  }
+  /* The model mockups: inside the top-level "Armoured" group, every group named
+     after a phone ("iPhone 16 / 17", "iPhone Air", "iPhone Duo" with its views…).
+     Each becomes a ready-made view tagged with its storefront key. When the
+     add-on package was imported, the exact Photoshop staging and Photoshop's own
+     render of each model come from there. */
   function detectModelViews(manifest, rig) {
     const byId = new Map(manifest.layers.map((l) => [l.id, l]));
     const kids = (l) => (l.children || []).map((c) => byId.get(c)).filter(Boolean);
@@ -216,14 +250,12 @@
     const arm = roots.filter((l) => l.kind === 'group' && /armou?r/.test(norm(l.name)) && !norm(l.name).includes('magsafe'))[0];
     if (!arm) return [];
     const ak = kids(arm);
-    const grp = (test) => ak.filter((l) => l.kind === 'group' && test(norm(l.name)))[0];
-    const m1617 = grp((n) => n.includes('16') && n.includes('17'));
-    const m1718 = grp((n) => n.includes('17') && n.includes('18'));
-    const mDuo = grp((n) => n.includes('duo'));
-    if (!m1617 && !m1718 && !mDuo) return [];
-    const light = grp((n) => n === 'lighting');
+    const models = ak.filter((l) => l.kind === 'group' && /\b(iphone|duo|galaxy|pixel)\b/.test(norm(l.name)));
+    if (!models.length) return [];
+    const light = ak.filter((l) => l.kind === 'group' && norm(l.name) === 'lighting')[0];
     const bgCopy = ak.filter((l) => norm(l.name).includes('group 23'))[0];
     const bg = new Set(rig.bg.layers);
+    const refs = manifest.modelRefs || [];
     const all = (l, vis) => { kids(l).forEach((c) => { vis[c.id] = 1; all(c, vis); }); };
     const stage = (model) => {
       const vis = {};
@@ -234,31 +266,75 @@
       return vis;
     };
     const out = [];
-    const push = (key, name, vis) => out.push({
+    const push = (key, name, vis, ref) => out.push({
       id: 'model-' + key, name, case: 'Double Armoured', num: out.length + 1, on: true, kind: 'model', group: key,
-      vis, moved: {}, look: {}, ref: '', source: 'auto'
+      vis, moved: {}, look: {}, ref: ref ? ref.ref : '', refVis: ref ? ref.vis : null, source: 'auto'
     });
-    if (m1617) { const vis = stage(m1617); kids(m1617).forEach((c) => { vis[c.id] = 1; }); push('16-17', m1617.name, vis); }
-    if (m1718) {
-      const vis = stage(m1718);
-      kids(m1718).forEach((c) => { vis[c.id] = 1; });
-      /* neutral base image: camera shadow + the silver panel */
-      const cam = kids(m1718).filter((l) => l.kind === 'group' && norm(l.name).includes('camera'))[0];
-      if (cam) kids(cam).forEach((c) => { const n = norm(c.name); vis[c.id] = n.includes('shadow') || n.includes('silver') ? 1 : 0; });
-      push('17p-18p', m1718.name, vis);
+    models.forEach((mg) => {
+      const key = modelKeyOf(mg.name);
+      const sub = kids(mg).filter((l) => l.kind === 'group' && /\bview\b/.test(norm(l.name)));
+      if (key === 'duo' || sub.length > 1) {
+        const dk = sub.length ? sub : kids(mg).filter((l) => l.kind === 'group');
+        const numOf = (k) => { const m = norm(k.name).match(/\b(\d+)\b/); return m ? +m[1] : 99; };
+        dk.slice().sort((p, q) => numOf(p) - numOf(q)).forEach((v, i) => {
+          const ref = refs.filter((r) => r.viewId === v.id)[0];
+          const vis = stage(mg);
+          kids(mg).forEach((c) => { vis[c.id] = c.id === v.id ? 1 : 0; });
+          if (ref) { for (const id in ref.vis) if (byId.get(+id) && byId.get(+id).parent === v.id) vis[id] = ref.vis[id] ? 1 : 0; }
+          else all(v, vis);
+          push(key + '-' + (i + 1), mg.name + ' ' + v.name, vis, ref);
+        });
+        return;
+      }
+      const ref = refs.filter((r) => r.modelId === mg.id && !r.viewId)[0];
+      const vis = stage(mg);
+      /* neutral base image for the phone-colour overlay: camera shadow + the silver panel */
+      const cam = kids(mg).filter((l) => l.kind === 'group' && norm(l.name).includes('camera'))[0];
+      let neutral = false;
+      if (cam) kids(cam).forEach((c) => { const n = norm(c.name), on = n.includes('shadow') || n.includes('silver') ? 1 : 0; if (vis[c.id] !== on) neutral = true; vis[c.id] = on; });
+      push(key, mg.name, vis, ref);
+      /* Photoshop's render shows whichever panel was on top, so it is only a fair
+         reference for the staging it was made with */
+      if (neutral && ref) out[out.length - 1].refStage = Object.assign({}, vis, ref.vis);
+    });
+    return out;
+  }
+  /* Folds a GRL_ADDON package (addon.json) into an extract manifest:
+     Displace filter settings, Photoshop's render of each model, and the contents of
+     the design slot the main script could not open. `has(path)` says which files
+     were supplied; maps are matched to models by file name. */
+  function mergeAddon(manifest, addon, has) {
+    const out = { filters: 0, maps: 0, refs: 0, slots: 0, noMap: [] };
+    if (!addon || addon.format !== 'grl-extract-addon') return out;
+    const byId = new Map(manifest.layers.map((l) => [l.id, l]));
+    const val = (o) => { while (o && typeof o === 'object' && '_value' in o) o = o._value; return o; };
+    for (const f of addon.filters || []) {
+      const L = byId.get(f.layer);
+      if (!L || !L.so) continue;
+      const d = (f.filterFX || []).filter((e) => e && e.filter && e.filter._obj === 'displace')[0];
+      if (!d) continue;
+      const par = byId.get(L.parent), gp = par && byId.get(par.parent);
+      let key = modelKeyOf(par ? par.name : '');
+      if (par && /\bview\b/.test(norm(par.name)) && gp) { const m = norm(par.name).match(/\b(\d+)\b/); key = modelKeyOf(gp.name) + '-' + (m ? m[1] : 1); }
+      const map = 'dmap/' + key + '.png';
+      L.so.displace = {
+        h: +d.filter.horizontalScale || 0, v: +d.filter.verticalScale || 0, enabled: d.enabled !== false,
+        fit: val(d.filter.displacementMap) || 'stretchToFit', edge: val(d.filter.undefinedArea) || 'repeatEdgePixels', map, model: key
+      };
+      out.filters++;
+      if (!has || has(map)) out.maps++; else out.noMap.push(key);
     }
-    if (mDuo) {
-      const dk = kids(mDuo).filter((l) => l.kind === 'group');
-      const v1 = dk.filter((k) => norm(k.name).includes('view 1') || /\b1\b/.test(norm(k.name)))[0] || dk[0];
-      const v2 = dk.filter((k) => k !== v1 && (norm(k.name).includes('view 2') || /\b2\b/.test(norm(k.name))))[0] || dk.filter((k) => k !== v1)[0];
-      [v1, v2].forEach((v, i) => {
-        if (!v) return;
-        const vis = stage(mDuo);
-        kids(mDuo).forEach((c) => { vis[c.id] = c.id === v.id ? 1 : 0; });
-        all(v, vis);
-        push('duo-' + (i + 1), mDuo.name + ' ' + v.name, vis);
-      });
+    manifest.modelRefs = (addon.refs || []).map((r) => ({ model: r.model, modelId: r.modelId, view: r.view || '', viewId: r.viewId || 0, ref: 'addon/' + r.file, vis: r.vis || {} }));
+    out.refs = manifest.modelRefs.length;
+    for (const sm of addon.smartObjects || []) {
+      /* a linked smart object reports a different id from inside: match by layer too */
+      const all = manifest.smartObjects || {};
+      const e = all[sm.uid] || Object.keys(all).map((u) => all[u]).filter((x) => (x.layers || []).indexOf(sm.layer) >= 0)[0];
+      if (!e || !sm.file || sm.skipped) continue;
+      e.img = 'addon/' + sm.file; e.w = sm.w; e.h = sm.h; e.res = sm.res || e.res; delete e.skipped;
+      out.slots++;
     }
+    manifest.addon = { version: addon.version, script: addon.script, exportedAt: addon.exportedAt };
     return out;
   }
   function sortedViews(rig, onlyOn) {
@@ -274,7 +350,10 @@
       for (const gidd of rig.device.groups) {
         const g = tpl.layer(gidd);
         const kids = (g.children || []).map((c) => tpl.layer(c)).filter((c) => c && c.kind === 'group');
-        if (kids.some((k) => k.name === dev)) kids.forEach((k) => { vis[k.id] = k.name === dev ? 1 : 0; });
+        /* colours are stacked: the bottom group is the body every colour sits on.
+           Show the picked one, hide the ones above it, leave the ones below alone. */
+        const at = kids.findIndex((k) => k.name === dev);
+        if (at >= 0) kids.forEach((k, n) => { if (n < at) vis[k.id] = 0; else if (n === at) vis[k.id] = 1; });
       }
     }
     const colors = {};
@@ -291,7 +370,11 @@
     }
     return out;
   }
-  function slotKeys(rig, role) { return Object.keys(rig.slots).filter((k) => (role ? rig.slots[k].role === role : rig.slots[k].role !== 'static')); }
+  /* the slots a person places artwork in (copies of a slot follow the original) */
+  function slotKeys(rig, role) { return Object.keys(rig.slots).filter((k) => !rig.slots[k].same && (role ? rig.slots[k].role === role : rig.slots[k].role !== 'static')); }
+  /* every smart object that receives artwork when a view is rendered */
+  function renderSlotKeys(rig) { return Object.keys(rig.slots).filter((k) => rig.slots[k].role !== 'static'); }
+  const placeKey = (rig, k) => (rig.slots[k] && rig.slots[k].same) || k;
 
   // ------------------------------------------------------------ library
   const lib = {
@@ -444,10 +527,10 @@
   /* draft: { title, art (ImageBitmap), place: { slotKey: {...} }, bg, device, viewIds } */
   function slotCanvases(T, draft, k) {
     const out = {};
-    for (const key of slotKeys(T.rig)) {
+    for (const key of renderSlotKeys(T.rig)) {
       const size = T.tpl.slotSize(key);
       if (!size) continue;
-      const c = E.makeSlotCanvas(size, draft.art, draft.place[key] || {}, k || 1);
+      const c = E.makeSlotCanvas(size, draft.art, draft.place[placeKey(T.rig, key)] || {}, k || 1);
       c._v = draft.rev || 0;
       out[key] = c;
     }
@@ -594,6 +677,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, cloud, STEPS,
-    autoRig, detectModelViews, sortedViews, viewState, placeholderSlots, slotKeys, slotCanvases, renderViews, printFiles, publish, addModelImages, fileBase, altFor
+    autoRig, detectModelViews, mergeAddon, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, renderViews, printFiles, publish, addModelImages, fileBase, altFor
   });
 })(window);

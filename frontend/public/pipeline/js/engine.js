@@ -97,7 +97,9 @@
         if (l.raw) set.add(l.raw);
         if (l.maskImg) set.add(l.maskImg);
       }
+      for (const l of this.m.layers) if (l.so && l.so.displace && l.so.displace.map) set.add(l.so.displace.map);
       for (const uid in this.so) if (this.so[uid].img) set.add(this.so[uid].img);
+      if (o.refs) for (const r of this.m.modelRefs || []) if (r.ref) set.add(r.ref);
       if (o.refs) {
         for (const c of this.m.comps || []) if (c.ref) set.add(c.ref);
         if (this.m.base && this.m.base.ref) set.add(this.m.base.ref);
@@ -207,6 +209,144 @@
         drawTri(x, src, [u0, v0], [u1, v1], [u0, v1], p00, p11, p01);
       }
     }
+  }
+  // ------------------------------------------------- smart-object warp
+  /* Photoshop "quilt" (custom mesh) warp. The mesh is a grid of bicubic Bezier
+     patches: patch (i, j) uses control rows 3j..3j+3 and columns 3i..3i+3, and
+     covers the source rectangle between slice i and slice i+1.
+     Photoshop then maps the bounding box of the warped mesh onto the layer's
+     transform quad, so the full placement is  quad(bbox -> q)( bezier(u, v) ). */
+  const _quiltCache = new WeakMap();
+  function quiltOf(so) {
+    if (!so || !so.quiltWarp) return null;
+    if (_quiltCache.has(so)) return _quiltCache.get(so);
+    let out = null;
+    try {
+      const qw = so.quiltWarp, ce = qw.customEnvelopeWarp;
+      const num = (o) => { while (o && typeof o === 'object') { if ('_value' in o) o = o._value; else { const k = Object.keys(o).find((n) => n !== '_obj' && n !== '_unit'); o = k ? o[k] : NaN; } } return +o; };
+      const sx = (ce.quiltSliceX || []).map(num), sy = (ce.quiltSliceY || []).map(num);
+      const rows = qw.deformNumRows || 4, cols = qw.deformNumCols || 4;
+      const pts = ce.meshPoints || [];
+      if (sx.length >= 2 && sy.length >= 2 && pts.length === rows * cols && cols === 3 * (sx.length - 1) + 1 && rows === 3 * (sy.length - 1) + 1) {
+        const P = [];
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let r = 0; r < rows; r++) {
+          const row = [];
+          for (let c = 0; c < cols; c++) {
+            const pt = pts[r * cols + c], px = num(pt.horizontal), py = num(pt.vertical);
+            row.push([px, py]);
+            if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+          }
+          P.push(row);
+        }
+        if ([x0, y0, x1, y1].every(isFinite) && x1 > x0 && y1 > y0) out = { sx, sy, P, bbox: [x0, y0, x1, y1] };
+      }
+    } catch (e) { out = null; }
+    _quiltCache.set(so, out);
+    return out;
+  }
+  function quiltPoint(Q, u, v) {
+    const { sx, sy, P } = Q;
+    let i = sx.length - 2, j = sy.length - 2;
+    for (let n = 0; n < sx.length - 1; n++) if (u < sx[n + 1]) { i = n; break; }
+    for (let n = 0; n < sy.length - 1; n++) if (v < sy[n + 1]) { j = n; break; }
+    const a = (u - sx[i]) / (sx[i + 1] - sx[i]), b = (v - sy[j]) / (sy[j + 1] - sy[j]);
+    const B = (t) => { const m = 1 - t; return [m * m * m, 3 * t * m * m, 3 * t * t * m, t * t * t]; };
+    const Bu = B(a), Bv = B(b);
+    let X = 0, Y = 0;
+    for (let r = 0; r < 4; r++) {
+      const row = P[3 * j + r];
+      for (let c = 0; c < 4; c++) { const w = Bv[r] * Bu[c], pt = row[3 * i + c]; X += w * pt[0]; Y += w * pt[1]; }
+    }
+    return [X, Y];
+  }
+  /* returns (u, v) -> document point for a smart object drawn into quad q.
+     u, v are in pixels of a w x h canvas holding the smart object's contents. */
+  function placementOf(so, q, w, h) {
+    const Q = quiltOf(so);
+    if (!Q) return null;
+    const nw = (so.size && so.size[0]) || w, nh = (so.size && so.size[1]) || h;
+    const bb = Q.bbox, H = homography(bb[2] - bb[0], bb[3] - bb[1], q);
+    const map = (u, v) => { const p = quiltPoint(Q, u / w * nw, v / h * nh); return H(p[0] - bb[0], p[1] - bb[1]); };
+    map.slices = [Q.sx.map((x) => x / nw * w), Q.sy.map((y) => y / nh * h)];
+    return map;
+  }
+  /* draws src through an arbitrary (u, v) -> point map, as a fine triangle mesh */
+  function drawMapped(x, src, map) {
+    const w = src.width, h = src.height;
+    const cuts = (sl, len) => {
+      /* keep a mesh line on every patch seam so the kink there stays sharp */
+      const edges = [0].concat((sl || []).filter((t) => t > 1 && t < len - 1)).concat([len]);
+      const out = [0];
+      for (let n = 0; n < edges.length - 1; n++) {
+        const a = edges[n], b = edges[n + 1], k = Math.max(2, Math.ceil((b - a) / len * 44));
+        for (let t = 1; t <= k; t++) out.push(a + (b - a) * t / k);
+      }
+      return out;
+    };
+    const us = cuts(map.slices && map.slices[0], w), vs = cuts(map.slices && map.slices[1], h);
+    const grid = vs.map((v) => us.map((u) => map(u, v)));
+    for (let j = 0; j < vs.length - 1; j++) {
+      for (let i = 0; i < us.length - 1; i++) {
+        const u0 = us[i], u1 = us[i + 1], v0 = vs[j], v1 = vs[j + 1];
+        const p00 = grid[j][i], p10 = grid[j][i + 1], p11 = grid[j + 1][i + 1], p01 = grid[j + 1][i];
+        drawTri(x, src, [u0, v0], [u1, v0], [u1, v1], p00, p10, p11);
+        drawTri(x, src, [u0, v0], [u1, v1], [u0, v1], p00, p11, p01);
+      }
+    }
+  }
+  /* a smart-object layer's contents drawn where Photoshop puts them */
+  function drawPlaced(x, src, L, q) {
+    const map = L.so ? placementOf(L.so, q, src.width, src.height) : null;
+    if (map) drawMapped(x, src, map); else drawQuad(x, src, q);
+  }
+  /* Photoshop's Displace smart filter, as measured against Photoshop's own
+     full-document renders: the map is stretched over the whole canvas, red moves
+     pixels horizontally and green vertically, 128 is "no move", and a full-white
+     map at scale 100 moves 127 px. Pixels pulled from outside repeat the edge.
+     (A layer exported on its own gets the map fitted to its box instead, which is
+     why a displaced layer is always rebuilt from its contents, never from its PNG.) */
+  function displaceCanvas(buf, mapImg, d, quad, scale) {
+    const W = buf.width, H = buf.height;
+    let bx0 = 0, by0 = 0, bx1 = W, by1 = H;
+    if (d.box === 'layer' && quad) {
+      const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]];
+      bx0 = Math.min.apply(null, xs); by0 = Math.min.apply(null, ys); bx1 = Math.max.apply(null, xs); by1 = Math.max.apply(null, ys);
+      if (!(bx1 > bx0) || !(by1 > by0)) return buf;
+    }
+    const mc = mk(W, H), mx = ctxOf(mc);
+    mx.fillStyle = 'rgb(128,128,128)'; mx.fillRect(0, 0, W, H);
+    mx.imageSmoothingQuality = 'high';
+    mx.drawImage(mapImg, bx0, by0, bx1 - bx0, by1 - by0);
+    const M = mx.getImageData(0, 0, W, H).data;
+    const sx = ctxOf(buf), S = sx.getImageData(0, 0, W, H), src = S.data;
+    const out = new ImageData(W, H), o = out.data;
+    const kh = (d.h === undefined ? 10 : d.h) / 100 * scale, kv = (d.v === undefined ? 10 : d.v) / 100 * scale;
+    const gray = d.channels === 1;
+    /* premultiplied bilinear sampling keeps soft edges clean */
+    for (let y = 0, i = 0; y < H; y++) {
+      for (let x = 0; x < W; x++, i += 4) {
+        const fx = x + (M[i] - 128) * kh, fy = y + (M[gray ? i : i + 1] - 128) * kv;
+        let x0 = Math.floor(fx), y0 = Math.floor(fy);
+        const tx = fx - x0, ty = fy - y0;
+        let x1 = x0 + 1, y1 = y0 + 1;
+        if (x0 < 0) x0 = 0; else if (x0 > W - 1) x0 = W - 1;
+        if (x1 < 0) x1 = 0; else if (x1 > W - 1) x1 = W - 1;
+        if (y0 < 0) y0 = 0; else if (y0 > H - 1) y0 = H - 1;
+        if (y1 < 0) y1 = 0; else if (y1 > H - 1) y1 = H - 1;
+        const a = (y0 * W + x0) * 4, b = (y0 * W + x1) * 4, c = (y1 * W + x0) * 4, e = (y1 * W + x1) * 4;
+        const wa = (1 - tx) * (1 - ty) * src[a + 3], wb = tx * (1 - ty) * src[b + 3], wc = (1 - tx) * ty * src[c + 3], we = tx * ty * src[e + 3];
+        const al = wa + wb + wc + we;
+        if (al <= 0) continue;
+        o[i] = (src[a] * wa + src[b] * wb + src[c] * wc + src[e] * we) / al;
+        o[i + 1] = (src[a + 1] * wa + src[b + 1] * wb + src[c + 1] * wc + src[e + 1] * we) / al;
+        o[i + 2] = (src[a + 2] * wa + src[b + 2] * wb + src[c + 2] * wc + src[e + 2] * we) / al;
+        o[i + 3] = al;
+      }
+    }
+    const res = mk(W, H);
+    ctxOf(res).putImageData(out, 0, 0);
+    return res;
   }
   function quadOf(tpl, L, moved) {
     let q = null;
@@ -358,6 +498,13 @@
     const a = Array.isArray(L.adj) ? L.adj[0] : L.adj;
     if (!a) return null;
     const type = a._obj;
+    /* a tone curve measured from Photoshop's own renders, for adjustment types
+       whose maths Adobe does not publish (the "Light" adjustment) */
+    if (a._lut && a._lut.length === 256) { const l = Uint8ClampedArray.from(a._lut); return { luts: [l, l, l], measured: true }; }
+    /* film grain: brightness noise, strongest in the mid-tones and absent in pure
+       white. Strength measured against Photoshop (amount 11 ~ 7 levels). The
+       pattern is random by nature, so it matches in character, not pixel for pixel. */
+    if (type === 'grainAdjustment') return { grain: { sigma: (a.grainAmount || 0) * 0.66, seed: (a.grainSeed || 1) >>> 0 }, approx: true };
     if (type === 'levels') {
       const luts = [lutIdentity(), lutIdentity(), lutIdentity()];
       for (const e of a.adjustment || []) {
@@ -449,6 +596,23 @@
     const mc = maskCanvas(tpl, L, scale);
     const md = mc ? ctxOf(mc).getImageData(0, 0, w, h).data : null;
     const luts = adj.luts, fn = adj.fn;
+    if (adj.grain) {
+      let t = adj.grain.seed || 1;
+      const rnd = () => { t = (t + 0x6D2B79F5) | 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
+      const sg = adj.grain.sigma;
+      for (let i = 0; i < d.length; i += 4) {
+        const n = (rnd() + rnd() + rnd() + rnd() - 2) * 1.732;          /* ~ unit normal */
+        if (d[i + 3] === 0) continue;
+        const k = opacity * (md ? md[i + 3] / 255 : 1);
+        if (k <= 0) continue;
+        const l = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+        const w = Math.min(1, (1 - l) * 5) * (0.7 + 0.3 * Math.min(1, l * 4));
+        const v = n * sg * w * k;
+        d[i] += v; d[i + 1] += v; d[i + 2] += v;
+      }
+      x.putImageData(id, 0, 0);
+      return true;
+    }
     for (let i = 0; i < d.length; i += 4) {
       if (d[i + 3] === 0) continue;
       const k = opacity * (md ? md[i + 3] / 255 : 1);
@@ -517,7 +681,7 @@
       tpl, scale, W, H,
       vis: state.vis || {}, moved: state.moved || {}, look: state.look || {},
       slots: state.slots || {}, colors: state.colors || {},
-      cache: state.cache || null, stats: { layers: 0, skipped: [] }
+      cache: state.cache || null, noFilters: !!state.noFilters, stats: { layers: 0, skipped: [], noMap: [] }
     };
     const out = mk(W, H);
     renderList(tpl.root, out, env);
@@ -564,8 +728,12 @@
       const ck = env.cache ? 'slot:' + L.id + ':' + scale + ':' + (slot._v || 0) + ':' + ox + ',' + oy + ':' + (override || '') : null;
       if (ck && env.cache.has(ck)) return env.cache.get(ck);
       let buf = mk(W, H);
+      const quad = quadOf(tpl, L, mv).map((v) => v * scale);
+      drawPlaced(ctxOf(buf), slot, L, quad);
+      const dsp = L.so.displace, dmap = dsp && dsp.enabled !== false && !env.noFilters ? tpl.img(dsp.map) : null;
+      if (dmap) buf = displaceCanvas(buf, dmap, dsp, quad, scale);
+      else if (dsp && dsp.enabled !== false && !env.noFilters && env.stats.noMap.indexOf(L.id) < 0) env.stats.noMap.push(L.id);
       const x = ctxOf(buf);
-      drawQuad(x, slot, quadOf(tpl, L, mv).map((v) => v * scale));
       const mc = maskCanvas(tpl, L, scale);
       if (mc) { x.globalCompositeOperation = 'destination-in'; x.drawImage(mc, 0, 0); x.globalCompositeOperation = 'source-over'; }
       if (L.fx && L.fxOn !== false) buf = applyRuntimeFx(tpl, L, buf, scale, override);
@@ -776,6 +944,6 @@
 
   root.GRLEngine = {
     Template, render, makeSlotCanvas, inspect, diff, encodeForStore, jpegWithDpi, toBlob, mk, ctxOf, clone,
-    psColor, hexToRgb, rgbToHex, solidFillOf, fxList, buildAdjustment, drawQuad, quadOf
+    psColor, hexToRgb, rgbToHex, solidFillOf, fxList, buildAdjustment, drawQuad, quadOf, drawPlaced, placementOf, quiltOf, displaceCanvas
   };
 })(typeof window !== 'undefined' ? window : globalThis);
