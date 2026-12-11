@@ -739,8 +739,8 @@
         tags: draft.tags || [], colorHexes: draft.colorHexes || {}, status: draft.status || 'DRAFT'
       });
       res.seoTitle = j.seoTitle; res.handle = j.handle; res.url = j.url;
-      const want = (draft.colors || []).slice().sort().join(','), got = (j.tags || []).slice().sort().join(',');
-      if (want !== got) res.warnings.push('Colour tags differ: wanted [' + want + '], store has [' + got + ']');
+      const want = (draft.colors || []).concat(draft.tags || []).slice().sort().join(','), got = (j.tags || []).slice().sort().join(',');
+      if (want !== got) res.warnings.push('Tags differ: wanted [' + want + '], store has [' + got + ']');
       return 'Tags [' + (j.tags || []).join(', ') + '], style [' + j.styles.join(', ') + '], collection [' + j.groups.join(', ') + ']';
     });
     await soft('dropbox', async () => {
