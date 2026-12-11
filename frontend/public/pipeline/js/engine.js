@@ -1011,7 +1011,7 @@
   }
   /* encodes to WebP (or JPEG where WebP encoding is missing) aiming at a file-size window */
   async function encodeForStore(canvas, opt) {
-    const o = Object.assign({ maxWidth: 1080, minKB: 180, maxKB: 240, type: 'image/webp' }, opt);
+    const o = Object.assign({ maxWidth: 1080, minKB: 100, maxKB: 130, type: 'image/webp' }, opt);
     let c = canvas;
     if (c.width > o.maxWidth) {
       const k = o.maxWidth / c.width, n = mk(o.maxWidth, c.height * k);
@@ -1020,15 +1020,18 @@
     let type = o.type;
     let probe = await toBlob(c, type, 0.8);
     if (!probe || probe.type !== type) { type = 'image/jpeg'; probe = await toBlob(c, type, 0.8); }
-    let lo = 0.3, hi = 0.98, best = probe, bestQ = 0.8;
+    /* the best quality that still fits the size cap: the search always converges upwards,
+       so an image lands as close under the cap as the encoder allows */
+    let lo = 0.3, hi = 0.995, best = null, bestQ = 0;
     const top = await toBlob(c, type, hi);
     if (top.size <= o.maxKB * 1024) return { blob: top, type, quality: hi, width: c.width, height: c.height };
-    for (let i = 0; i < 9; i++) {
-      const q = (lo + hi) / 2, b = await toBlob(c, type, q), kb = b.size / 1024;
-      if (kb > o.maxKB) hi = q;
-      else { best = b; bestQ = q; if (kb >= o.minKB) break; lo = q; }
+    for (let i = 0; i < 10; i++) {
+      const q = (lo + hi) / 2, b = await toBlob(c, type, q);
+      if (b.size > o.maxKB * 1024) hi = q;
+      else { best = b; bestQ = q; lo = q; }
+      if (hi - lo < 0.004) break;
     }
-    if (best.size > o.maxKB * 1024) { best = await toBlob(c, type, lo); bestQ = lo; }
+    if (!best) { best = await toBlob(c, type, lo); bestQ = lo; }
     return { blob: best, type, quality: bestQ, width: c.width, height: c.height };
   }
   /* stamps a print resolution into a JPEG made by canvas (JFIF density) */

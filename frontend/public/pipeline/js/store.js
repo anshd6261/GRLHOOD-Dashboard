@@ -31,14 +31,14 @@
     templateHandle: 'template-case',
     slotPrimary: 'armoured design', slotSecondary: 'glass design',
     deviceGroup: 'device', bgLayer: 'BACKGROUND COLOR ELEMENT LINKED',
-    maxWidth: 1080, minKB: 180, maxKB: 240, printQuality: 1
+    maxWidth: 1080, minKB: 100, maxKB: 130, printQuality: 1
   };
   const settings = {
     get() {
       try {
         const s = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('grl_pipe_settings') || '{}'));
         /* the first version capped images at 100-120 KB, well under what the store's own images weigh */
-        if (+s.minKB === 100 && +s.maxKB === 120) { s.minKB = DEFAULTS.minKB; s.maxKB = DEFAULTS.maxKB; }
+        if (+s.maxKB === 120 || +s.maxKB === 240) { s.minKB = DEFAULTS.minKB; s.maxKB = DEFAULTS.maxKB; }
         return s;
       } catch (e) { return Object.assign({}, DEFAULTS); }
     },

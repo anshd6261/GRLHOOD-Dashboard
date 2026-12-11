@@ -163,16 +163,28 @@
     return card;
   }
   function viewsTab(T) {
-    const jobs = [], grid = h('div', { class: 'grid gauto' });
+    const jobs = [];
     const list = G.sortedViews(T.rig);
-    list.forEach((v) => grid.appendChild(viewCard(T, v, jobs)));
-    queue(jobs);
+    const gallery = list.filter((v) => v.kind !== 'model');
+    const models = list.filter((v) => v.kind === 'model');
     const keys = h('datalist', { id: 'grl-keys' });
     [...new Set(KEYS.concat(T.rig.views.map((v) => v.group).filter(Boolean)))].forEach((k) => keys.appendChild(h('option', { value: k })));
-    const main = list.filter((v) => v.kind !== 'model' && v.on).length, model = list.filter((v) => v.kind === 'model' && v.on).length;
-    return h('div', { class: 'stack' },
-      h('p', { class: 'small mute' }, main + ' main · ' + model + ' model views on · 13 Pro to 16 Pro use the main mockup'),
-      grid, keys);
+    const section = (title, note, items) => {
+      if (!items.length) return null;
+      const grid = h('div', { class: 'grid gauto' });
+      items.forEach((v) => grid.appendChild(viewCard(T, v, jobs)));
+      return h('div', { class: 'stack' },
+        h('div', { class: 'row between' },
+          h('h3', null, title),
+          h('span', { class: 'small mute' }, note)),
+        grid);
+    };
+    const out = h('div', { class: 'stack big' },
+      section('Gallery views', gallery.filter((v) => v.on).length + ' of ' + gallery.length + ' on · every product gets these', gallery),
+      section('Phone models', models.filter((v) => v.on).length + ' of ' + models.length + ' on · 13 Pro to 16 Pro use the gallery views', models),
+      keys);
+    queue(jobs);
+    return out;
   }
 
   // ------------------------------------------------------------ layers
