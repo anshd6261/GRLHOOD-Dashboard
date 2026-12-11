@@ -114,7 +114,7 @@
   }
   function importer(compact) {
     return UI.dropZone(compact ? 'Drop a GRL_EXTRACT folder to add or update a mockup' : 'Drop the GRL_EXTRACT folder here',
-      h('span', null, compact ? 'or click to choose the folder' : 'or click to choose it. It is the folder the Photoshop script writes next to your PSD.'), doImport, { folder: true });
+      h('span', null, compact ? 'or click to choose the folder' : 'or click to choose the folder'), doImport, { folder: true });
   }
   function cloudCard() {
     const local = new Map(S.templates.map((t) => [t.id, t]));
@@ -171,14 +171,7 @@
     [...new Set(KEYS.concat(T.rig.views.map((v) => v.group).filter(Boolean)))].forEach((k) => keys.appendChild(h('option', { value: k })));
     const main = list.filter((v) => v.kind !== 'model' && v.on).length, model = list.filter((v) => v.kind === 'model' && v.on).length;
     return h('div', { class: 'stack' },
-      h('div', { class: 'note info' }, h('div', null,
-        h('b', { style: { color: 'var(--text)' } }, main + ' main and ' + model + ' model views are on. '),
-        'Main views become the product gallery. Model views are the images the storefront swaps in when a shopper picks that phone. ',
-        'To add a new phone: add its mockup to the PSD, run the extract again and drop the folder here. Your settings are kept. Or build the view from layers in the Layers tab.')),
-      h('div', { class: 'note' }, h('div', null,
-        h('b', { style: { color: 'var(--text)' } }, G.MAIN_MOCKUP_MODELS.join(', ') + ' use the main mockup. '),
-        'Their images are the main gallery views every product already has, so they need no model view and nothing is uploaded again for them. ',
-        'The storefront shows a model view only for the keys it knows (' + G.LIVE_MODEL_GROUPS.join(', ') + '). Views for other phones stay off until the store theme supports them.')),
+      h('p', { class: 'small mute' }, main + ' main · ' + model + ' model views on · 13 Pro to 16 Pro use the main mockup'),
       grid, keys);
   }
 
@@ -281,7 +274,7 @@
     const dev = rig.device, bg = rig.bg;
     return h('div', { class: 'stack' },
       h('div', { class: 'card flat' }, h('div', { style: { padding: '24px 24px 8px' } }, h('h2', null, 'Design slots'),
-        h('p', { class: 'sub small', style: { marginTop: '6px' } }, 'Smart objects that receive the artwork. The main design is also exported at full size as the print file.')),
+        h('p', { class: 'sub small', style: { marginTop: '6px' } }, 'Smart objects that receive the artwork.')),
         rows.length ? h('table', { class: 't' }, h('tbody', null, rows)) : h('div', { style: { padding: '8px 24px 24px' }, class: 'mute' }, 'No smart objects were found in this mockup.')),
       h('div', { class: 'grid g2' },
         h('div', { class: 'card stack m' }, h('h2', null, 'Phone colours'),
@@ -346,9 +339,9 @@
     } }, 'Compare with Photoshop');
     return h('div', { class: 'stack' },
       h('div', { class: 'card flat' },
-        h('div', { class: 'row between', style: { padding: '24px 24px 16px' } }, h('div', null, h('h2', null, 'Accuracy'), h('p', { class: 'sub small', style: { marginTop: '6px', maxWidth: '64ch' } }, 'Renders every view here and compares it, pixel by pixel, with the picture Photoshop exported for the same layer comp.')), run),
+        h('div', { class: 'row between', style: { padding: '24px 24px 16px' } }, h('div', null, h('h2', null, 'Accuracy'), h('p', { class: 'sub small', style: { marginTop: '6px', maxWidth: '64ch' } }, 'Compares each view with Photoshop\'s render.')), run),
         refViews.length ? h('table', { class: 't' }, h('thead', null, h('tr', null, h('th', null, 'View'), h('th', null, 'Case'), h('th', null, 'With design placed'), h('th', null, 'Layers only'), h('th', null, 'Reading'))), tbody)
-          : h('div', { class: 'mute', style: { padding: '0 24px 24px' } }, 'This package has no Photoshop reference pictures. Run the extract with "Comp references" ticked to enable the comparison.')),
+          : h('div', { class: 'mute', style: { padding: '0 24px 24px' } }, 'No Photoshop reference pictures in this package.')),
       viewer,
       h('div', { class: 'card stack m' }, h('div', { class: 'row between' }, h('h2', null, 'Health'), h('span', { class: 'badge ' + (issues.some((i) => i.level === 'error') ? 'bad' : issues.some((i) => i.level === 'warn') ? 'warn' : 'ok') }, issues.length ? issues.length + ' finding' + (issues.length === 1 ? '' : 's') : 'Nothing to report')),
         issues.length ? h('div', { class: 'feed' }, issues.map((i) => h('div', null, h('span', { class: 'badge ' + lv[i.level][0], style: { width: '64px', justifyContent: 'center', flex: 'none' } }, lv[i.level][1]), h('span', null, i.name ? h('b', null, i.name + ': ') : null, i.msg))))
@@ -362,12 +355,12 @@
     const script = h('a', { class: 'btn', href: 'extract/grlhood-extract.jsx', download: 'grlhood-extract.jsx' }, icon('down'), 'Extract script');
     if (!T) {
       const stepCard = (n, t, d) => h('div', { class: 'card stack s' }, h('h3', null, 'Step ' + n), h('b', { style: { fontSize: '16px' } }, t), h('p', { class: 'sub small' }, d));
-      return page('Mockups', 'A mockup is your Photoshop file, taken apart once so this site can rebuild every view on its own.', script,
+      return page('Mockups', '', script,
         h('div', { class: 'stack' },
           h('div', { class: 'grid g3' },
-            stepCard(1, 'Get the script', 'Download the extract script with the button above.'),
-            stepCard(2, 'Run it in Photoshop', 'Open the mockup PSD, then File › Scripts › Browse and pick the script. It saves a GRL_EXTRACT folder next to the PSD.'),
-            stepCard(3, 'Drop the folder here', 'Every layer, mask, effect, smart object and layer comp is read from it. You only repeat this when the PSD changes.')),
+            stepCard(1, 'Get the script', 'Use the button above.'),
+            stepCard(2, 'Run it in Photoshop', 'File › Scripts › Browse, on the mockup PSD.'),
+            stepCard(3, 'Drop the folder here', 'GRL_EXTRACT, next to the PSD.')),
           importer(false), cloudCard(),
           h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: loadDemo }, 'No PSD at hand? Load the demo mockup'))));
     }
@@ -377,7 +370,7 @@
     const tabs = h('div', { class: 'tabs' }, [['views', 'Views'], ['layers', 'Layers'], ['slots', 'Slots & colours'], ['check', 'Check']].map(([id, label]) =>
       h('button', { class: M.sub === id ? 'on' : '', onclick: () => { M.sub = id; UI.render(); } }, label)));
     const body = M.sub === 'layers' ? layersTab(T) : M.sub === 'slots' ? slotsTab(T) : M.sub === 'check' ? checkTab(T) : viewsTab(T);
-    return page('Mockups', 'Views, layers and design slots of the mockup every product is rendered from.',
+    return page('Mockups', '',
       [script, h('button', { class: 'btn', disabled: !S.online, title: S.online ? '' : 'Connect the server first', onclick: pushCloud }, icon('cloud'), 'Save to cloud')],
       h('div', { class: 'stack' },
         picker,

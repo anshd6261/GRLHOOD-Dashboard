@@ -136,20 +136,19 @@
     const lines = (title, list, cls) => (list.length ? h('div', { class: 'stack s' }, h('b', { class: 'small' }, title), h('div', { class: 'small ' + cls, style: { whiteSpace: 'pre-wrap' } }, list.join('\n'))) : null);
     return h('div', { class: 'card stack m' },
       h('div', { class: 'row between' }, h('h2', null, 'One-time: redo the 17 Pro / 18 Pro and Duo images'), h('span', { class: 'badge warn' }, 'Remove after use')),
-      h('p', { class: 'sub small' }, 'Re-renders the iPhone 17 Pro / 18 Pro and Duo images that products already have with the current mockups, and swaps each one in place: same position, same file name, same tags. Print files are picked up from Dropbox by SKU; any that are not found can be dropped below.'
-        + (P.loaded ? ' ' + n + ' loaded product' + (n === 1 ? ' has' : 's have') + ' these images.' : '')),
+      h('p', { class: 'sub small' }, 'Swaps each image in place.' + (P.loaded ? ' ' + n + ' product' + (n === 1 ? '' : 's') + '.' : '')),
       h('div', { class: 'row' },
         h('button', { class: 'btn pri', disabled: !have.length || REDO.running, onclick: () => { if (confirm('Replace the 17 Pro / 18 Pro and Duo images on every product that has them? The current images are overwritten.')) redoOldModelImages(null); } }, 'Replace them now'),
         !have.length ? h('span', { class: 'small mute' }, 'Open the main mockup first (Mockups tab).') : null),
-      UI.dropZone('Or drop print files', h('span', null, 'Files named …_PRINT.jpg or …__FLAT.png; the SKU in the name decides the product.'), (files) => { if (confirm('Replace the model images of the products these print files belong to?')) redoOldModelImages(files); }, { accept: 'image/*' }),
+      UI.dropZone('Or drop print files', h('span', null, 'Matched by the SKU in the file name'), (files) => { if (confirm('Replace the model images of the products these print files belong to?')) redoOldModelImages(files); }, { accept: 'image/*' }),
       r ? h('div', { class: 'stack s' },
-        h('div', { class: 'note ' + (r.noFile.length || r.failed.length ? 'bad' : 'ok') }, r.images + ' image' + (r.images === 1 ? '' : 's') + ' replaced.' + (r.dropbox ? '' : ' Dropbox was not available, so only saved or dropped print files were used.')),
+        h('div', { class: 'note ' + (r.noFile.length || r.failed.length ? 'bad' : 'ok') }, r.images + ' image' + (r.images === 1 ? '' : 's') + ' replaced.' + (r.dropbox ? '' : ' Dropbox was not available.')),
         lines('Done', r.done, 'mute'), lines('No print file found', r.noFile, ''), lines('Failed', r.failed, '')) : null);
   }
   // ---- end one-time job
 
   UI.views.products = function () {
-    if (!S.online) return page('Products', 'What is in the store, and which products still miss their phone-model images.', null,
+    if (!S.online) return page('Products', '', null,
       h('div', { class: 'empty' }, h('b', null, 'Connect the server to see your products'), h('button', { class: 'btn pri', onclick: () => UI.go('settings') }, 'Open Settings')));
     if (!P.loaded && !P.loading && !P.err) loadProducts(true);
     const T = S.T, views = modelViews(T), keys = views.map((v) => v.group);
@@ -169,12 +168,12 @@
           : (() => { const inp = h('input', { type: 'file', class: 'hide', accept: 'image/*', onchange: () => { if (inp.files[0]) addModels([{ p, file: inp.files[0] }]); } }); return h('span', null, inp, h('button', { class: 'btn sm ghost', title: 'Pick this design\'s print file', onclick: () => inp.click() }, 'Use a print file')); })()) : null));
     });
     const bulk = !T || !views.length
-      ? h('div', { class: 'note info' }, T ? 'The active mockup has no model views yet. Mark views as Model in Mockups › Views to add phone-model images to products.' : 'Import a mockup to add phone-model images to products.')
+      ? h('div', { class: 'note info' }, T ? 'The active mockup has no model views.' : 'Import a mockup first.')
       : h('div', { class: 'grid g2' },
         h('div', { class: 'card stack m' }, h('h2', null, 'Products with a saved print file'),
-          h('p', { class: 'sub small' }, ready.length ? ready.length + ' loaded product' + (ready.length === 1 ? ' is' : 's are') + ' missing model images and can be rendered right now.' : 'Every loaded product that has a saved print file already has its model images.'),
+          h('p', { class: 'sub small' }, ready.length ? ready.length + ' product' + (ready.length === 1 ? '' : 's') + ' missing model images.' : 'Nothing missing.'),
           h('div', { class: 'row' }, h('button', { class: 'btn pri', disabled: !ready.length, onclick: () => addModels(ready.map((p) => ({ p }))) }, 'Render the missing images'))),
-        h('div', { class: 'stack s' }, UI.dropZone('Drop print files for older products', h('span', null, 'A folder works too. Each file is matched to its product by the SKU in its name.'), async (files) => {
+        h('div', { class: 'stack s' }, UI.dropZone('Drop print files for older products', h('span', null, 'Matched by the SKU in the file name'), async (files) => {
           const bar = UI.busy('Loading every product');
           try { await loadAllProducts((n) => bar.set(null, n + ' products loaded')); } finally { bar.done(); }
           const hit = matchFiles(files);
@@ -182,7 +181,7 @@
           if (!jobs.length) return toast(hit.size ? 'The matched products already have their model images' : 'No file name contained a product SKU', 'bad');
           if (confirm(jobs.length + ' product' + (jobs.length === 1 ? '' : 's') + ' matched by SKU and missing model images. Render and upload them now?')) addModels(jobs);
         }, { accept: 'image/*' })));
-    return page('Products', 'What is in the store, and which products still miss their phone-model images.',
+    return page('Products', '',
       h('button', { class: 'btn pri', onclick: () => UI.go('create') }, icon('create'), 'New product'),
       h('div', { class: 'stack' }, redoCard(T), bulk,
         h('div', { class: 'card flat' },
@@ -326,7 +325,7 @@
     if (S.tab === 'models') UI.render();
   }
   UI.views.models = function () {
-    const intro = 'The phones shoppers can pick on grlhood.in. Add a phone, hide one, or change its tag, then publish.';
+    const intro = '';
     if (!S.online) return page('Models', intro, null, h('div', { class: 'empty' }, h('b', null, 'Connect the server to manage the storefront'), h('button', { class: 'btn pri', onclick: () => UI.go('settings') }, 'Open Settings')));
     if (!Mo.cat) {
       if (!Mo.loading && !Mo.err) loadCatalog();
@@ -354,7 +353,7 @@
     const addCard = h('div', { class: 'card stack m' }, h('h2', null, 'Add a phone'),
       h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(140px, 200px) minmax(0, 1fr)', gap: '16px' } },
         field('Brand', UI.select(data.brands, N.brand, (v) => { N.brand = v; }, 'in')),
-        field('Model name', nameIn, 'Exactly as shoppers should read it, without the brand for Apple and Samsung.')),
+        field('Model name', nameIn, '')),
       h('div', { class: 'row between' },
         h('div', { class: 'row' }, h('span', { class: 'small mute' }, 'Case types'), h('div', { class: 'chips' }, CT.map(([k, label]) => { const b = h('button', { class: 'chip on', onclick: () => { N.cases[k] = !N.cases[k]; b.classList.toggle('on', N.cases[k]); } }, label); return b; })),
           (() => { const b = h('button', { class: 'chip on', onclick: () => { N.isNew = !N.isNew; b.classList.toggle('on', N.isNew); } }, 'Tag as NEW'); return b; })()),
@@ -389,7 +388,7 @@
     const hook = cat.hooked.collection && cat.hooked.product;
     return page('Models', intro, publish,
       h('div', { class: 'stack' },
-        !hook ? h('div', { class: 'note' }, 'The live theme "' + cat.theme + '" does not read these changes yet' + (cat.hooked.collection ? ' on product pages' : cat.hooked.product ? ' on collection pages' : '') + '. Publishing saves them, but shoppers will not see them until the theme hook is installed.') : null,
+        !hook ? h('div', { class: 'note' }, 'The live theme "' + cat.theme + '" does not read these changes yet' + (cat.hooked.collection ? ' on product pages' : cat.hooked.product ? ' on collection pages' : '') + '.') : null,
         pending.length ? h('div', { class: 'card stack s' }, h('div', { class: 'row between' }, h('h2', null, 'Not published yet'), h('button', { class: 'btn sm ghost', onclick: () => { Mo.W = cleanCfg(live); UI.render(); } }, 'Discard')),
           h('div', { class: 'chips' }, pending.map((t) => h('span', { class: 'chip' }, t)))) : null,
         addCard,
@@ -400,6 +399,6 @@
           h('div', { style: { overflowX: 'auto' } }, h('table', { class: 't' },
             h('thead', null, h('tr', null, h('th', null, list.length + ' models'), CT.map(([, label]) => h('th', { class: 'c' }, label)), h('th', null, 'Tag'), h('th', { class: 'c' }, 'Shown'))),
             h('tbody', null, rows)))),
-        h('p', { class: 'small mute' }, 'Read from the live theme "' + cat.theme + '". A green tick is set in the theme and stays; a checkbox is yours to change. LOW STOCK shows on product pages only. The storefront orders the list by generation on its own.')));
+        null));
   };
 })();

@@ -231,10 +231,10 @@
     const items = G.log.list().slice(0, 12);
     items.forEach((i) => feed.appendChild(h('div', null, h('time', null, ago(i.t)), h('span', null, i.text))));
     if (!items.length) feed.appendChild(h('div', null, h('span', { class: 'mute' }, 'Nothing yet. Imports, publishes and model changes show up here.')));
-    return page('Pipeline', 'From a Photoshop mockup to a live product, without opening Photoshop again.',
+    return page('Pipeline', '',
       h('button', { class: 'btn pri', onclick: () => go(T ? 'create' : 'mockups') }, icon('create'), T ? 'New product' : 'Import a mockup'),
       h('div', { class: 'stack' },
-        !S.online ? h('div', { class: 'note' }, S.authFail ? 'The server needs your passcode before it will talk to Shopify. Open Settings to enter it.' : 'The pipeline server is not reachable, so this is local mode: mockups, placement and image downloads work, publishing does not.') : null,
+        !S.online ? h('div', { class: 'note' }, S.authFail ? 'Passcode needed. Open Settings.' : 'Local mode. Publishing is off.') : null,
         flow,
         h('div', { class: 'grid g4' }, stat(S.templates.length, 'Mockups on this device'), stat(onViews, 'Views in the active mockup'), stat(slots, 'Design slots'), stat(mcount, 'Storefront model changes')),
         h('div', { class: 'card' }, h('h2', null, 'Recent activity'), h('div', { style: { marginTop: '12px' } }, feed))));
@@ -249,26 +249,26 @@
     const conn = h('div', { class: 'card stack m' },
       h('div', { class: 'row between' }, h('h2', null, 'Connection'), state),
       h('div', { class: 'grid g2' },
-        field('Server address', inp('apiBase', 'text', { placeholder: 'Leave empty to use this site' }), 'Only needed when the pipeline server runs somewhere else, for example your Railway URL.'),
-        field('Passcode', inp('passcode', 'password', { placeholder: 'Pipeline passcode', autocomplete: 'off' }), 'PIPELINE_KEY on the server. Until you set one it is the Factory token.')),
+        field('Server address', inp('apiBase', 'text', { placeholder: 'Leave empty to use this site' }), ''),
+        field('Passcode', inp('passcode', 'password', { placeholder: 'Pipeline passcode', autocomplete: 'off' }), '')),
       h('div', { class: 'row' }, test,
         S.online ? h('span', { class: 'badge ' + (S.status.dropbox ? 'ok' : '') }, 'Dropbox ' + (S.status.dropbox ? 'ready' : S.status.dropboxLocked ? 'locked' : 'not set up')) : null,
         S.online ? h('span', { class: 'badge ' + (S.status.nbe ? 'ok' : '') }, 'NBE ' + (S.status.nbe ? 'ready' : 'not set up')) : null),
-      S.online && S.status.defaultPasscode ? h('div', { class: 'note' }, 'The server is still on the default passcode. Set PIPELINE_KEY in the server environment to lock the pipeline. The Dropbox backup step stays off until you do.') : null);
+      S.online && S.status.defaultPasscode ? h('div', { class: 'note' }, 'Default passcode in use. Dropbox is off until PIPELINE_KEY is set.') : null);
 
     const defaults = h('div', { class: 'card stack m' },
       h('h2', null, 'Pipeline defaults'),
       h('div', { class: 'grid g2' },
-        field('Template product handle', inp('templateHandle'), 'The draft product that every new product is cloned from.'),
-        field('Background layer name', inp('bgLayer'), 'Layers with this name and a Color Overlay become the recolourable background.'),
-        field('Main design slot contains', inp('slotPrimary'), 'Smart object that holds the artwork and becomes the print file.'),
-        field('Second design slot contains', inp('slotSecondary'), 'Smart object for the glass / snap views.'),
-        field('Device colour group', inp('deviceGroup'), 'Group whose folders are the phone colours.'),
+        field('Template product handle', inp('templateHandle'), ''),
+        field('Background layer name', inp('bgLayer'), ''),
+        field('Main design slot contains', inp('slotPrimary'), ''),
+        field('Second design slot contains', inp('slotSecondary')),
+        field('Device colour group', inp('deviceGroup')),
         field('Image width (px)', inp('maxWidth', 'number')),
         field('Smallest file size (KB)', inp('minKB', 'number')),
         field('Largest file size (KB)', inp('maxKB', 'number'))),
       h('div', { class: 'row' }, h('button', { class: 'btn', disabled: !S.online, onclick: async () => { await pushSettings(); toast('Defaults saved for every device', 'ok'); } }, 'Save for every device'),
-        h('span', { class: 'small mute' }, 'Changes apply on this device straight away.')));
+        null));
 
     const vocabCard = (key, title, hint) => {
       const list = S.vocab[key].slice();
@@ -282,7 +282,7 @@
       const save = h('button', { class: 'btn sm', disabled: !S.online, onclick: async () => {
         try { await G.api.put('/state/' + key, { value: list }); S.vocab[key] = list.slice(); toast(title + ' saved', 'ok'); } catch (e) { toast(e.message, 'bad'); }
       } }, 'Save');
-      return h('div', { class: 'card stack s' }, h('div', { class: 'row between' }, h('h2', null, title), h('div', { class: 'row' }, addIn, save)), h('p', { class: 'small mute' }, hint), chips);
+      return h('div', { class: 'card stack s' }, h('div', { class: 'row between' }, h('h2', null, title), h('div', { class: 'row' }, addIn, save)), hint ? h('p', { class: 'small mute' }, hint) : null, chips);
     };
 
     const tools = h('div', { class: 'card stack m' },
@@ -294,13 +294,13 @@
           for (const t of await G.lib.list()) await G.lib.remove(t.id);
           await refreshTemplates(); render(); toast('Local library cleared');
         } }, 'Clear this device')),
-      h('p', { class: 'small mute' }, 'Run the script in Photoshop: File › Scripts › Browse. It writes a GRL_EXTRACT folder next to the PSD; drop that folder into Mockups.'));
+      null);
 
-    return page('Settings', 'Connection, pipeline defaults and the lists the storefront filters use.', null,
+    return page('Settings', '', null,
       h('div', { class: 'stack' }, conn, defaults,
-        vocabCard('groups', 'Collections', 'Collection names a product can belong to. The storefront collection filter reads this list.'),
-        vocabCard('styles', 'Design styles', 'Shown in Advance Filters on the storefront.'),
-        vocabCard('colors', 'Case colours', 'Added to products as colour tags.'), tools));
+        vocabCard('groups', 'Collections', ''),
+        vocabCard('styles', 'Design styles', ''),
+        vocabCard('colors', 'Case colours', ''), tools));
   };
   async function pushSettings(quiet) {
     if (!S.online) return;

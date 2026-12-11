@@ -119,11 +119,11 @@
         h('div', { class: 'shot checker', style: { maxWidth: '420px' } }, (() => { const c = h('canvas'); const k = Math.min(1, 840 / C.art.width); c.width = Math.round(C.art.width * k); c.height = Math.round(C.art.height * k); c.getContext('2d').drawImage(C.art, 0, 0, c.width, c.height); return c; })()),
         h('div', { class: 'row between' }, h('div', null, h('b', null, C.artName), h('div', { class: 'small mute' }, C.art.width + ' × ' + C.art.height + ' px')),
           sh ? h('span', { class: 'badge ' + (sh.ok ? 'ok' : 'warn') }, sh.ok ? 'Sharp at print size' : 'Will be enlarged ' + sh.need.toFixed(1) + '×') : null),
-        sh && !sh.ok ? h('div', { class: 'note' }, 'The print area is ' + sh.size.w + ' × ' + sh.size.h + ' px. This artwork is smaller, so the print can look soft. Use a larger file if you have one.') : null,
+        sh && !sh.ok ? h('div', { class: 'note' }, 'Artwork is smaller than the print area (' + sh.size.w + ' × ' + sh.size.h + ' px).') : null,
         UI.dropZone('Replace the artwork', h('span', null, 'drop another file or click'), setArt, { accept: 'image/*' }))
-      : UI.dropZone('Drop the artwork here', h('span', null, 'PNG, JPG or WebP. A transparent PNG at print size works best.'), setArt, { accept: 'image/*' });
+      : UI.dropZone('Drop the artwork here', h('span', null, 'PNG, JPG or WebP'), setArt, { accept: 'image/*' });
     const right = h('div', { class: 'card stack m sticky' },
-      field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; next.disabled = !ready(); } }), 'Shown on the product card in capitals.'),
+      field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; next.disabled = !ready(); } })),
       S.templates.length > 1 ? field('Mockup', UI.select(S.templates.map((t) => [t.id, t.name]), T.rec.id, async (id) => { await UI.useTemplate(id, true); C.place = {}; C.viewIds = null; C.slot = ''; UI.render(); }, 'in'))
         : h('dl', { class: 'kv' }, h('dt', null, 'Mockup'), h('dd', null, T.rec.name), h('dt', null, 'Views'), h('dd', null, G.sortedViews(T.rig, true).length + ' on')),
       (() => { next = h('button', { class: 'btn pri', disabled: !ready(), onclick: () => go(1) }, 'Place the design'); return next; })());
@@ -134,7 +134,7 @@
   // ---------------------------------------------------------- step 1
   function placeStep(T) {
     const keys = G.slotKeys(T.rig);
-    if (!keys.length) return h('div', { class: 'note' }, 'This mockup has no design slot. Open Mockups › Slots & colours and mark the smart object that holds the artwork.');
+    if (!keys.length) return h('div', { class: 'note' }, 'No design slot. Mark one in Mockups › Slots & colours.');
     if (keys.indexOf(C.slot) < 0) C.slot = G.slotKeys(T.rig, 'primary')[0] || keys[0];
     keys.forEach((k) => { if (!C.place[k]) C.place[k] = defPlace(); });
     const views = chosenOrAll(T);
@@ -293,14 +293,14 @@
     const views = chosen(T), first = views[0];
     const cv = h('canvas', { width: 8, height: 10 });
     if (first) setTimeout(() => paint(cv, E.render(T.tpl, G.viewState(T, first, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: 360 / T.tpl.W })), 0);
-    const group = (title, hint, all, sel) => h('div', { class: 'card stack s' }, h('div', null, h('h2', null, title), h('p', { class: 'sub small', style: { marginTop: '4px' } }, hint)), UI.chipSet(all, sel, () => { C.result = null; }));
+    const group = (title, hint, all, sel) => h('div', { class: 'card stack s' }, h('div', null, h('h2', null, title), hint ? h('p', { class: 'sub small', style: { marginTop: '4px' } }, hint) : null), UI.chipSet(all, sel, () => { C.result = null; }));
     const t = C.title.trim();
     const sh = sharpness(T);
     return h('div', { class: 'split' },
       h('div', { class: 'stack' },
-        group('Collection', 'Where the product shows up: the collection pills, the filter and its collection page.', S.vocab.groups, C.groups),
-        group('Design style', 'Used by the storefront filters and the "you will love" row.', S.vocab.styles, C.styles),
-        group('Colours', 'Saved as tags. The colour filter and colour matching read them.', S.vocab.colors, C.colors)),
+        group('Collection', '', S.vocab.groups, C.groups),
+        group('Design style', '', S.vocab.styles, C.styles),
+        group('Colours', '', S.vocab.colors, C.colors)),
       h('div', { class: 'card stack m sticky' },
         h('div', { class: 'shot checker', style: { maxWidth: '240px' } }, cv),
         h('dl', { class: 'kv' },
@@ -331,15 +331,15 @@
       if (r) {
         kids.push(h('div', { class: 'card stack m' },
           h('div', { class: 'row between' }, h('h2', null, 'Draft is in Shopify'), h('span', { class: 'badge ok' }, 'SKU ' + r.sku)),
-          h('p', { class: 'sub small' }, r.images.length + ' images attached. Review it, then set it to Active when you are happy.'),
+          h('p', { class: 'sub small' }, r.images.length + ' images attached.'),
           r.warnings.length ? h('div', { class: 'note' }, h('div', null, h('b', null, 'Check these: '), r.warnings.map((w) => h('div', null, w)))) : null,
           h('div', { class: 'row' }, h('a', { class: 'btn pri', href: r.admin, target: '_blank', rel: 'noopener' }, 'Open in Shopify'),
             h('button', { class: 'btn', onclick: () => { C = fresh(); UI.render(); } }, 'New product'))));
       } else {
         kids.push(h('div', { class: 'card stack m' },
           h('h2', null, C.title.trim()),
-          h('p', { class: 'sub small' }, views.length + ' images from "' + T.rec.name + '". The product is created as a draft, so nothing shows on the storefront until you activate it.'),
-          !S.online ? h('div', { class: 'note' }, 'The server is not connected, so publishing is off. You can still download the images.') : null,
+          h('p', { class: 'sub small' }, views.length + ' images · saved as a draft'),
+          !S.online ? h('div', { class: 'note' }, 'Server not connected. Publishing is off.') : null,
           noMain ? h('div', { class: 'note' }, 'Pick at least one gallery view.') : null,
           C.error ? h('div', { class: 'note bad' }, h('div', null, h('b', null, 'Stopped: '), C.error, C.partial ? h('div', { style: { marginTop: '6px' } }, 'A draft product was already created. ', h('a', { href: C.partial, target: '_blank', rel: 'noopener' }, 'Open it in Shopify'), ' and delete it before trying again.') : null)) : null,
           h('div', { class: 'row' },
@@ -388,13 +388,13 @@
   }
   UI.views.create = function () {
     const T = S.T;
-    if (!T) return page('Create', 'Turn an artwork into a product.', null,
+    if (!T) return page('Create', '', null,
       h('div', { class: 'empty' }, h('b', null, 'Import a mockup first'), h('span', null, 'Products are rendered from a mockup. It takes one Photoshop export.'), h('button', { class: 'btn pri', onclick: () => UI.go('mockups') }, 'Go to Mockups')));
     if (C.step > 0 && !ready()) C.step = 0;
     gen++;
     const steps = h('div', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) }, h('i', null, i < C.step ? '✓' : String(i + 1)), name)));
     const body = [artStep, placeStep, viewsStep, detailsStep, publishStep][C.step](T);
-    return page('Create', 'Drop an artwork, place it once and every view of the mockup is rendered for you.',
+    return page('Create', '',
       C.art ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); UI.render(); } } }, 'Start over') : null,
       steps, body);
   };
