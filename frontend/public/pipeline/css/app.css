@@ -254,6 +254,28 @@ body::before {
 .hr { height: 1px; background: var(--line); border: 0; margin: 4px 0; }
 .lab { font-size: 15px; font-weight: 500; color: var(--dim); }
 
+/* colour swatches: the picker and every preset are the same round chip */
+.sw, input[type="color"] {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  flex: none;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.sw i { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.sw.on { border-color: var(--pink); box-shadow: 0 0 0 3px var(--pink-soft); }
+input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+input[type="color"]::-moz-color-swatch { border: 0; border-radius: 50%; }
+.swrow { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.swrow .btn.sm { margin-left: 6px; }
+
 /* --------------------------------------------------------------- buttons */
 .btn {
   display: inline-flex;

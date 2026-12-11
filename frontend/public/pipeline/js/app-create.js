@@ -432,13 +432,14 @@
     const bgIn = h('input', { type: 'color', value: C.bg || rig.bg.color || '#ffffff', oninput: (e) => { C.bg = e.target.value; C.result = null; renderAll(); } });
     const sw = (hex) => h('button', { class: 'sw' + (C.bg === hex ? ' on' : ''), title: hex, onclick: () => { C.bg = hex; C.result = null; UI.render(); } }, h('i', { style: { background: hex } }));
     const side = h('aside', { class: 'rail' },
-      h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'Selected'), count),
-      h('div', { class: 'row wrap' },
+      h('div', { class: 'stack s' },
+        h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'Selected'), count),
+        h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(all.map((v) => v.id)); UI.render(); } }, 'All'),
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(gal.map((v) => v.id)); UI.render(); } }, 'Gallery only'),
-        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(mod.map((v) => v.id)); UI.render(); } }, 'Models only')),
+        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(mod.map((v) => v.id)); UI.render(); } }, 'Models only'))),
       rig.bg.layers.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Background'),
-        h('div', { class: 'row wrap' }, bgIn, C.palette.map(sw), h('button', { class: 'btn sm ghost', onclick: () => { C.bg = ''; UI.render(); } }, 'Default'))) : null,
+        h('div', { class: 'swrow' }, bgIn, C.palette.map(sw), h('button', { class: 'btn sm ghost', onclick: () => { C.bg = ''; UI.render(); } }, 'Default'))) : null,
       rig.device.colors.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Phone colour'),
         h('div', { class: 'chips' }, rig.device.colors.map((c) => h('button', { class: 'chip' + ((C.device || rig.device.selected) === c ? ' on' : ''), onclick: () => { C.device = c; C.result = null; UI.render(); } }, c)))) : null,
       nxt);
