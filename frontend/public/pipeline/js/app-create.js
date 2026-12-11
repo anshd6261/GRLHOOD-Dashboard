@@ -13,10 +13,10 @@
   const fresh = () => ({
     step: 0, title: '',
     layers: [], place: {}, slotBg: {}, designAdj: defAdj(), finalAdj: defAdj(),
-    sel: '', slot: '', link: true, bg: '', device: '', viewIds: null, pv: '',
+    sel: '', slot: '', link: true, bg: '#ffffff', device: '', viewIds: null, pv: '',
     colors: [], styles: [], groups: [], tags: [], colorHexes: {}, palette: [],
     descriptionHtml: '', descTouched: false, seoTitle: '', seoDescription: '', seoTouched: false, handle: '', status: 'DRAFT',
-    rev: 1, plan: {}, running: false, result: null, error: ''
+    rev: 1, plan: {}, running: false, result: null, error: '', resume: null, partial: ''
   });
   let C = fresh();
   let gen = 0;
@@ -62,6 +62,80 @@
     return new Blob(parts.concat(central, [end.buffer]), { type: 'application/zip' });
   };
 
+  // ------------------------------------------------------- undo / redo
+  /* a step is the editable state as JSON; the images themselves stay in `pool`,
+     so a layer that was removed comes back with its bitmap intact. */
+  const pool = new Map();
+  const hist = { past: [], future: [], last: '', timer: 0, on: false };
+  const HIST_MAX = 60;
+  function snapshot() {
+    return JSON.stringify({
+      title: C.title, slot: C.slot, sel: C.sel, link: C.link, device: C.device,
+      place: C.place, slotBg: C.slotBg, designAdj: C.designAdj, finalAdj: C.finalAdj,
+      layers: C.layers.map((l) => ({ id: l.id, name: l.name, on: l.on !== false, opacity: l.opacity, blend: l.blend, adj: l.adj })),
+      colors: C.colors, styles: C.styles, groups: C.groups, tags: C.tags, colorHexes: C.colorHexes,
+      descriptionHtml: C.descriptionHtml, descTouched: C.descTouched,
+      seoTitle: C.seoTitle, seoDescription: C.seoDescription, seoTouched: C.seoTouched,
+      handle: C.handle, status: C.status, viewIds: C.viewIds ? [...C.viewIds] : null
+    });
+  }
+  function restore(json) {
+    const d = JSON.parse(json);
+    C.title = d.title; C.slot = d.slot; C.sel = d.sel; C.link = d.link; C.device = d.device;
+    C.place = d.place; C.slotBg = d.slotBg; C.designAdj = d.designAdj; C.finalAdj = d.finalAdj;
+    C.colors = d.colors; C.styles = d.styles; C.groups = d.groups; C.tags = d.tags; C.colorHexes = d.colorHexes;
+    C.descriptionHtml = d.descriptionHtml; C.descTouched = d.descTouched;
+    C.seoTitle = d.seoTitle; C.seoDescription = d.seoDescription; C.seoTouched = d.seoTouched;
+    C.handle = d.handle; C.status = d.status;
+    C.viewIds = d.viewIds ? new Set(d.viewIds) : null;
+    C.layers = d.layers.map((l) => {
+      const img = pool.get(l.id);
+      return img ? { id: l.id, img, name: l.name, on: l.on, opacity: l.opacity, blend: l.blend, adj: l.adj } : null;
+    }).filter(Boolean);
+    C.rev++; C.result = null; C.plan = {};
+  }
+  function mark() {
+    if (!hist.on) { hist.last = snapshot(); hist.on = true; return; }
+    clearTimeout(hist.timer);
+    hist.timer = setTimeout(() => {
+      const now = snapshot();
+      if (now === hist.last) return;
+      hist.past.push(hist.last);
+      if (hist.past.length > HIST_MAX) hist.past.shift();
+      hist.future.length = 0;
+      hist.last = now;
+    }, 280);
+  }
+  function undo() {
+    clearTimeout(hist.timer);
+    const now = snapshot();
+    if (now !== hist.last) { hist.past.push(hist.last); hist.last = now; }
+    if (!hist.past.length) return false;
+    hist.future.push(hist.last);
+    hist.last = hist.past.pop();
+    restore(hist.last); UI.render();
+    return true;
+  }
+  function redo() {
+    clearTimeout(hist.timer);
+    if (!hist.future.length) return false;
+    hist.past.push(hist.last);
+    hist.last = hist.future.pop();
+    restore(hist.last); UI.render();
+    return true;
+  }
+  ['input', 'change', 'click'].forEach((ev) => window.addEventListener(ev, () => { if (S.tab === 'create' && !C.running) mark(); }, true));
+  window.addEventListener('keydown', (e) => {
+    if (S.tab !== 'create' || C.running) return;
+    const k = (e.key || '').toLowerCase();
+    if (!(e.metaKey || e.ctrlKey) || (k !== 'z' && k !== 'y')) return;
+    const t = e.target;
+    if (t && /^(input|textarea|select)$/i.test(t.tagName) && t.type !== 'range' && t.type !== 'checkbox') return;
+    e.preventDefault();
+    const did = (k === 'y' || e.shiftKey) ? redo() : undo();
+    toast(did ? ((k === 'y' || e.shiftKey) ? 'Redone' : 'Undone') : 'Nothing to ' + ((k === 'y' || e.shiftKey) ? 'redo' : 'undo'));
+  });
+
   // ------------------------------------------------------------- art
   async function addArt(files) {
     const list = [...files.values()].filter((x) => /^image\//.test(x.type) || /\.(png|jpe?g|webp|avif|gif)$/i.test(x.name));
@@ -71,18 +145,19 @@
       let bmp;
       try { bmp = await createImageBitmap(f); } catch (e) { toast('"' + f.name + '" could not be opened', 'bad'); continue; }
       const L = { id: 'L' + (++uid), img: bmp, name: f.name.replace(/\.[^.]+$/, ''), on: true, opacity: 1, blend: 'normal', adj: defAdj() };
+      pool.set(L.id, bmp);
       C.layers.push(L); C.sel = L.id; added++;
       if (!C.title) C.title = L.name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
     }
     if (!added) return;
     C.rev++; C.palette = paletteOf(C.layers[0].img); C.result = null; C.plan = {};
-    UI.render();
+    mark(); UI.render();
   }
   function removeLayer(id) {
     C.layers = C.layers.filter((l) => l.id !== id);
     Object.keys(C.place).forEach((k) => { delete C.place[k][id]; });
     if (C.sel === id) C.sel = C.layers.length ? C.layers[C.layers.length - 1].id : '';
-    C.rev++; C.result = null; UI.render();
+    C.rev++; C.result = null; mark(); UI.render();
   }
   /* a few dominant colours of the artwork, offered as background colours */
   function paletteOf(bmp) {
@@ -241,8 +316,26 @@
     let size = T.tpl.slotSize(C.slot);
     const cv = h('canvas'), pv = h('canvas', { width: 8, height: 10 });
     const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv);
-    const hint = h('span', { class: 'hint' }, 'Drag to move · scroll to resize · arrows nudge');
+    const hint = h('span', { class: 'hint' }, 'Drag to move · corners resize · the stem above rotates · scroll to zoom · arrows nudge');
     let raf = 0, pvTimer = 0;
+    const HGRAB = 15, HROT = 30;
+    /* the selected layer's box, in the units k and m are given in */
+    const boxIn = (k, m) => {
+      const L = sel();
+      if (!L || !L.img) return null;
+      const p = P();
+      const base = p.fit === 'contain'
+        ? Math.min(size.w / L.img.width, size.h / L.img.height)
+        : Math.max(size.w / L.img.width, size.h / L.img.height);
+      const s2 = base * (p.scale || 1) * k;
+      return { cx: (size.w / 2 + p.dx) * k + m, cy: (size.h / 2 + p.dy) * k + m,
+               hw: L.img.width * s2 / 2, hh: L.img.height * s2 / 2, rot: (p.rot || 0) * Math.PI / 180, k };
+    };
+    const corner = (b, sx, sy) => {
+      const x = sx * b.hw, y = sy * b.hh, c = Math.cos(b.rot), s2 = Math.sin(b.rot);
+      return [b.cx + x * c - y * s2, b.cy + x * s2 + y * c];
+    };
+    const rotPoint = (b, stem) => [b.cx + (b.hh + stem) * Math.sin(b.rot), b.cy - (b.hh + stem) * Math.cos(b.rot)];
     const drawStage = () => {
       const cssW = stage.clientWidth || 520, dpr = Math.min(2, window.devicePixelRatio || 1);
       const k = cssW * dpr / (size.w * (1 + 2 * MARGIN)), m = MARGIN * size.w * k, sw = size.w * k, sh = size.h * k;
@@ -260,6 +353,22 @@
       if (!p.dx) { x.moveTo(m + sw / 2, 0); x.lineTo(m + sw / 2, cv.height); }
       if (!p.dy) { x.moveTo(0, m + sh / 2); x.lineTo(cv.width, m + sh / 2); }
       x.stroke(); x.setLineDash([]);
+      /* handles: drag a corner to resize, the stem above to rotate */
+      const b = boxIn(k, m);
+      if (b) {
+        x.save(); x.translate(b.cx, b.cy); x.rotate(b.rot);
+        x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(243,198,213,.95)';
+        x.strokeRect(-b.hw, -b.hh, b.hw * 2, b.hh * 2);
+        x.beginPath(); x.moveTo(0, -b.hh); x.lineTo(0, -b.hh - HROT * dpr); x.stroke();
+        const dot = (px, py) => {
+          x.beginPath(); x.arc(px, py, 7 * dpr, 0, Math.PI * 2);
+          x.fillStyle = '#f3c6d5'; x.fill();
+          x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(10,8,12,.85)'; x.stroke();
+        };
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach((c) => dot(c[0] * b.hw, c[1] * b.hh));
+        dot(0, -b.hh - HROT * dpr);
+        x.restore();
+      }
     };
     const drawPreview = () => {
       const v = views.filter((x) => x.id === C.pv)[0];
@@ -275,24 +384,67 @@
       if (ctl.op) { const L = sel(); ctl.op.value = Math.round((L ? L.opacity : 1) * 100); ctl.opOut.textContent = Math.round((L ? L.opacity : 1) * 100) + '%'; }
     };
     const changed = () => {
-      C.rev++; C.result = null; linkSlots(T); sync();
+      C.rev++; C.result = null; linkSlots(T); sync(); mark();
       cancelAnimationFrame(raf); raf = requestAnimationFrame(drawStage);
       clearTimeout(pvTimer); pvTimer = setTimeout(drawPreview, 70);
     };
-    /* pointer: drag moves, two fingers pinch */
+    /* pointer: a handle resizes or rotates, otherwise the drag moves; two fingers pinch */
     const pts = new Map();
-    let drag = null, pinch = null;
+    let drag = null, pinch = null, handle = null;
+    const cssBox = () => {
+      const cssW = stage.clientWidth || 520;
+      const k = cssW / (size.w * (1 + 2 * MARGIN));
+      return boxIn(k, MARGIN * size.w * k);
+    };
+    const at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const hitTest = (e) => {
+      const b = cssBox();
+      if (!b) return null;
+      const p = at(e);
+      const rp = rotPoint(b, HROT);
+      if (Math.hypot(p[0] - rp[0], p[1] - rp[1]) <= HGRAB) return { kind: 'rot', b };
+      const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      for (let i = 0; i < 4; i++) {
+        const c = corner(b, cs[i][0], cs[i][1]);
+        if (Math.hypot(p[0] - c[0], p[1] - c[1]) <= HGRAB) return { kind: 'scale', b };
+      }
+      return null;
+    };
     const cssPerSlot = () => (stage.clientWidth || 520) / (size.w * (1 + 2 * MARGIN));
     const dist = () => { const a = [...pts.values()]; return Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) || 1; };
     stage.addEventListener('pointerdown', (e) => {
       stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
-      if (pts.size === 1) drag = { x: e.clientX, y: e.clientY, dx: P().dx, dy: P().dy };
-      if (pts.size === 2) { pinch = { d: dist(), s: P().scale }; drag = null; }
+      if (pts.size === 1) {
+        const hit = hitTest(e);
+        if (hit) {
+          const p = at(e);
+          handle = Object.assign({}, hit, {
+            scale0: P().scale, rot0: P().rot || 0,
+            d0: Math.max(1, Math.hypot(p[0] - hit.b.cx, p[1] - hit.b.cy)),
+            a0: Math.atan2(p[1] - hit.b.cy, p[0] - hit.b.cx) * 180 / Math.PI
+          });
+          drag = null;
+        } else drag = { x: e.clientX, y: e.clientY, dx: P().dx, dy: P().dy };
+      }
+      if (pts.size === 2) { pinch = { d: dist(), s: P().scale }; drag = null; handle = null; }
     });
     stage.addEventListener('pointermove', (e) => {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       if (pinch && pts.size === 2) { P().scale = clamp(pinch.s * dist() / pinch.d, 0.05, 8); return changed(); }
+      if (handle) {
+        const p = at(e), b = handle.b;
+        if (handle.kind === 'scale') {
+          P().scale = clamp(handle.scale0 * Math.hypot(p[0] - b.cx, p[1] - b.cy) / handle.d0, 0.05, 8);
+        } else {
+          let r = handle.rot0 + (Math.atan2(p[1] - b.cy, p[0] - b.cx) * 180 / Math.PI - handle.a0);
+          if (e.shiftKey) r = Math.round(r / 15) * 15;
+          r = ((r + 180) % 360 + 360) % 360 - 180;
+          if (Math.abs(r) < 3) r = 0;
+          P().rot = Math.round(r);
+        }
+        return changed();
+      }
       if (!drag) return;
       const k = cssPerSlot();
       let dx = drag.dx + (e.clientX - drag.x) / k, dy = drag.dy + (e.clientY - drag.y) / k;
@@ -301,7 +453,12 @@
       P().dx = Math.round(dx); P().dy = Math.round(dy);
       changed();
     });
-    const up = (e) => { pts.delete(e.pointerId); drag = null; pinch = null; };
+    stage.addEventListener('pointermove', (e) => {
+      if (drag || pinch || handle) return;
+      const hit = hitTest(e);
+      stage.style.cursor = hit ? (hit.kind === 'rot' ? 'grab' : 'nwse-resize') : '';
+    });
+    const up = (e) => { pts.delete(e.pointerId); drag = null; pinch = null; handle = null; };
     stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
     stage.addEventListener('wheel', (e) => { e.preventDefault(); P().scale = clamp(P().scale * Math.exp(-e.deltaY * 0.0012), 0.05, 8); changed(); }, { passive: false });
     stage.addEventListener('keydown', (e) => {
@@ -429,8 +586,6 @@
       setTimeout(stepFn, 0);
     };
     const rig = T.rig;
-    const bgIn = h('input', { type: 'color', value: C.bg || rig.bg.color || '#ffffff', oninput: (e) => { C.bg = e.target.value; C.result = null; renderAll(); } });
-    const sw = (hex) => h('button', { class: 'sw' + (C.bg === hex ? ' on' : ''), title: hex, onclick: () => { C.bg = hex; C.result = null; UI.render(); } }, h('i', { style: { background: hex } }));
     const side = h('aside', { class: 'rail' },
       h('div', { class: 'stack s' },
         h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'Selected'), count),
@@ -438,8 +593,6 @@
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(all.map((v) => v.id)); UI.render(); } }, 'All'),
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(gal.map((v) => v.id)); UI.render(); } }, 'Gallery only'),
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(mod.map((v) => v.id)); UI.render(); } }, 'Models only'))),
-      rig.bg.layers.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Background'),
-        h('div', { class: 'swrow' }, bgIn, C.palette.map(sw), h('button', { class: 'btn sm ghost', onclick: () => { C.bg = ''; UI.render(); } }, 'Default'))) : null,
       rig.device.colors.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Phone colour'),
         h('div', { class: 'chips' }, rig.device.colors.map((c) => h('button', { class: 'chip' + ((C.device || rig.device.selected) === c ? ' on' : ''), onclick: () => { C.device = c; C.result = null; UI.render(); } }, c)))) : null,
       nxt);
@@ -642,27 +795,34 @@
           h('p', { class: 'dim small' }, r.images.length + ' images attached' + (r.handle ? ' · /products/' + r.handle : '')),
           r.warnings.length ? h('div', { class: 'note' }, h('div', null, h('b', null, 'Check these: '), r.warnings.map((w) => h('div', null, w)))) : null,
           h('div', { class: 'row wrap' }, h('a', { class: 'btn pri', href: r.admin, target: '_blank', rel: 'noopener' }, 'Open in Shopify'),
-            h('button', { class: 'btn', onclick: () => { C = fresh(); UI.render(); } }, 'New product'))));
+            h('button', { class: 'btn', onclick: () => { C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false; UI.render(); } }, 'New product'))));
       } else {
         kids.push(h('div', { class: 'card flat stack s' },
           h('h3', null, C.title.trim()),
           h('p', { class: 'dim small' }, views.length + ' images · ' + (C.status === 'ACTIVE' ? 'published live' : 'saved as a draft')),
           !S.online ? h('div', { class: 'note' }, 'Server not connected. Publishing is off.') : null,
           noMain ? h('div', { class: 'note' }, 'Pick at least one gallery view.') : null,
-          C.error ? h('div', { class: 'note bad' }, h('div', null, h('b', null, 'Stopped: '), C.error, C.partial ? h('div', { style: { marginTop: '6px' } }, 'A draft product was already created. ', h('a', { href: C.partial, target: '_blank', rel: 'noopener' }, 'Open it in Shopify'), ' and delete it before trying again.') : null)) : null,
-          h('button', { class: 'btn pri wide', disabled: !S.online || C.running || noMain, onclick: run }, C.running ? 'Publishing…' : 'Publish'),
+          C.error ? h('div', { class: 'note bad' }, h('div', null, h('b', null, 'Stopped: '), C.error,
+            C.resume ? h('div', { style: { marginTop: '6px' } }, 'The finished steps are kept. Press Continue to pick up from here'
+              + (C.resume.admin ? '' : '') + '.', C.resume.admin ? h('span', null, ' ', h('a', { href: C.resume.admin, target: '_blank', rel: 'noopener' }, 'Open the product')) : null)
+              : C.partial ? h('div', { style: { marginTop: '6px' } }, 'A draft product was already created. ', h('a', { href: C.partial, target: '_blank', rel: 'noopener' }, 'Open it in Shopify'), ' and delete it before trying again.') : null)) : null,
+          h('button', { class: 'btn pri wide', disabled: !S.online || C.running || noMain, onclick: run }, C.running ? 'Publishing…' : C.resume ? 'Continue where it stopped' : 'Publish'),
+          C.resume ? h('button', { class: 'btn ghost wide', disabled: C.running, onclick: () => { C.resume = null; C.plan = {}; C.error = ''; drawPlan(); drawSide(); } }, 'Start the publish over') : null,
           h('button', { class: 'btn wide', disabled: C.running, onclick: downloadOnly }, icon('down'), 'Download the images')));
       }
       side.replaceChildren(...kids);
     };
     async function run() {
-      C.running = true; C.error = ''; C.partial = ''; C.plan = {}; drawPlan(); drawSide();
+      C.running = true; C.error = ''; C.partial = ''; if (!C.resume) C.plan = {};
+      drawPlan(); drawSide();
       try {
-        C.result = await G.publish(T, draft(), views, S.status, (id, state, msg) => { on(id, state, msg); });
+        C.result = await G.publish(T, draft(), views, S.status, (id, state, msg) => { on(id, state, msg); }, C.resume || null);
+        C.resume = null;
         toast('"' + C.title.trim() + '" is in Shopify', 'ok');
       } catch (e) {
         C.error = e.message;
-        if (C.plan.product && C.plan.product.state === 'done') {
+        C.resume = e.partial || null;
+        if (!C.resume && C.plan.product && C.plan.product.state === 'done') {
           try { const list = await G.api.get('/products?q=' + encodeURIComponent('title:"' + C.title.trim().replace(/"/g, '') + '" status:draft')); C.partial = list.products[0] ? list.products[0].admin : ''; } catch (x) { C.partial = ''; }
         }
         toast(e.message, 'bad');
@@ -702,7 +862,7 @@
       h('span', { class: 'n' }, i < C.step ? UI.icon('check') : String(i + 1)), name)));
     const body = [artStep, designStep, viewsStep, finishStep, detailsStep, publishStep][C.step](T);
     return page('Case Creator', C.title ? C.title : 'One artwork in, a full product out.',
-      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); UI.render(); } } }, 'Start over') : null,
+      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false; UI.render(); } } }, 'Start over') : null,
       steps, body);
   };
   const prevChange = UI.onTemplateChange;

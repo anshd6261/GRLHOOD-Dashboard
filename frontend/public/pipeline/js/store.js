@@ -100,16 +100,27 @@
   // ---------------------------------------------------------------- API
   const api = {
     base() { return (settings.get().apiBase || '').replace(/\/+$/, ''); },
+    /* a dropped connection is not an answer, so these are safe to send again */
+    retriable(method, path) {
+      return method === 'GET' || /^\/(staged|state|status|products|product\/media$)/.test(path);
+    },
     async call(method, path, body) {
       const s = settings.get();
-      let r;
-      try {
-        r = await fetch(this.base() + '/api/pipeline' + path, {
-          method,
-          headers: Object.assign({ 'x-pipeline-key': s.passcode || '' }, body ? { 'Content-Type': 'application/json' } : {}),
-          body: body ? JSON.stringify(body) : undefined
-        });
-      } catch (e) { const err = new Error('Cannot reach the pipeline server'); err.offline = true; throw err; }
+      const tries = this.retriable(method, path) ? 3 : 1;
+      let r, lastErr = null;
+      for (let n = 0; n < tries; n++) {
+        if (n) await new Promise((ok) => setTimeout(ok, 700 * n));
+        try {
+          r = await fetch(this.base() + '/api/pipeline' + path, {
+            method,
+            headers: Object.assign({ 'x-pipeline-key': s.passcode || '' }, body ? { 'Content-Type': 'application/json' } : {}),
+            body: body ? JSON.stringify(body) : undefined
+          });
+          lastErr = null;
+          break;
+        } catch (e) { lastErr = e; }
+      }
+      if (lastErr) { const err = new Error('Cannot reach the pipeline server'); err.offline = true; throw err; }
       let j = null;
       try { j = await r.json(); } catch (e) { j = null; }
       if (!r.ok || !j || j.ok === false) {
@@ -136,7 +147,13 @@
           const t = j.targets[i], form = new FormData();
           t.parameters.forEach((p) => form.append(p.name, p.value));
           form.append('file', files[i].blob, files[i].name);
-          const up = await fetch(t.url, { method: 'POST', body: form });
+          let up = null, err = null;
+          for (let n = 0; n < 3; n++) {
+            if (n) await new Promise((ok) => setTimeout(ok, 700 * n));
+            try { up = await fetch(t.url, { method: 'POST', body: form }); err = null; if (up.ok || up.status === 201) break; }
+            catch (e) { err = e; up = null; }
+          }
+          if (err) throw new Error('Upload of ' + files[i].name + ' was cut off');
           if (!up.ok && up.status !== 201) throw new Error('Upload of ' + files[i].name + ' failed (' + up.status + ')');
           urls[i] = t.resourceUrl;
           done++;
@@ -679,20 +696,36 @@
     ['sku', 'Assign the SKU'], ['heroes', 'Set the image of each case type'], ['print', 'Make the print files'],
     ['details', 'Tags, filters and SEO'], ['dropbox', 'Save to Dropbox'], ['nbe', 'Send the print file to NBE']
   ];
-  async function publish(T, draft, views, status, on) {
-    const res = { images: [], sku: '', productId: '', admin: '', warnings: [] };
+  /* `prior` is the partial result of a run that stopped: its finished steps are
+     replayed from what they returned, so a publish continues instead of starting
+     over and leaving a half-made product behind. */
+  async function publish(T, draft, views, status, on, prior) {
+    const res = prior || { images: [], sku: '', productId: '', admin: '', warnings: [], done: {} };
+    if (!res.done) res.done = {};
+    res.warnings = [];
     const step = async (id, fn) => {
+      if (res.done[id] != null) return on(id, 'done', res.done[id]);
       on(id, 'run', '');
-      try { const msg = await fn(); on(id, msg && msg.skip ? 'skip' : 'done', msg ? msg.text || msg : ''); }
-      catch (e) { on(id, 'fail', e.message); throw Object.assign(e, { step: id }); }
+      try {
+        const msg = await fn();
+        const text = msg ? (msg.text || msg) : '';
+        on(id, msg && msg.skip ? 'skip' : 'done', text);
+        if (!(msg && msg.skip)) res.done[id] = text;
+      } catch (e) { on(id, 'fail', e.message); throw Object.assign(e, { step: id, partial: res }); }
     };
     const soft = async (id, fn) => {
+      if (res.done[id] != null) return on(id, 'done', res.done[id]);
       on(id, 'run', '');
-      try { const msg = await fn(); on(id, msg && msg.skip ? 'skip' : 'done', msg ? msg.text || msg : ''); }
-      catch (e) { on(id, 'fail', e.message); res.warnings.push(id + ': ' + e.message); }
+      try {
+        const msg = await fn();
+        const text = msg ? (msg.text || msg) : '';
+        on(id, msg && msg.skip ? 'skip' : 'done', text);
+        if (!(msg && msg.skip)) res.done[id] = text;
+      } catch (e) { on(id, 'fail', e.message); res.warnings.push(id + ': ' + e.message); }
     };
     await step('render', async () => {
       res.images = await renderViews(T, draft, views, (a, b) => on('render', 'run', a + ' of ' + b));
+      res.rendered = true;
       return res.images.length + ' images, ' + Math.round(res.images.reduce((a, i) => a + i.blob.size, 0) / 1024) + ' KB';
     });
     await step('product', async () => {
@@ -716,14 +749,14 @@
       if (!j.mediaReady) res.warnings.push('Shopify was still processing some images');
       return j.heroes + ' case types got their image';
     });
-    let pf = null, design = null;
     await soft('print', async () => {
-      pf = await printFiles(T, draft);
+      const pf = await printFiles(T, draft);
+      res.pf = pf;
       const base = 'GRL_' + res.sku + '_' + safe(draft.title);
       const saved = await api.saveFiles([
         { name: base + '__FLAT.png.bin', blob: wrapBin([pf.png]) },
         { name: base + '__PRINT.jpg.bin', blob: wrapBin([pf.jpg]) }]);
-      design = {
+      res.design = {
         v: 1, sku: res.sku, mockup: { id: T.rec.id, name: T.rec.name }, slot: pf.key, size: [pf.width, pf.height], res: pf.res,
         flat: saved[0].url, print: saved[1].url, fileIds: saved.map((f) => f.id),
         place: draft.place, bg: draft.bg || '', device: draft.device || '', at: new Date().toISOString()
@@ -733,7 +766,7 @@
     await step('details', async () => {
       const j = await api.post('/product/details', {
         productId: res.productId, title: draft.title, sku: res.sku,
-        colors: draft.colors || [], styles: draft.styles || [], groups: draft.groups || [], design,
+        colors: draft.colors || [], styles: draft.styles || [], groups: draft.groups || [], design: res.design || null,
         seoTitle: draft.seoTitle || '', seoDescription: draft.seoDescription || '',
         descriptionHtml: draft.descriptionHtml || '', handle: draft.handle || '',
         tags: draft.tags || [], colorHexes: draft.colorHexes || {}, status: draft.status || 'DRAFT'
@@ -748,7 +781,7 @@
       const tok = (await api.post('/dropbox/token')).token;
       const folder = '/PRODUCTS/' + MONTHS[new Date().getMonth()] + '/' + safe(draft.title).toUpperCase();
       const files = res.images.map((i) => ({ name: i.name, blob: i.blob }));
-      if (pf) files.push({ name: safe(draft.title) + ' ' + res.sku + '.png', blob: pf.png }, { name: safe(draft.title) + ' ' + res.sku + '_PRINT.jpg', blob: pf.jpg });
+      if (res.pf) files.push({ name: safe(draft.title) + ' ' + res.sku + '.png', blob: res.pf.png }, { name: safe(draft.title) + ' ' + res.sku + '_PRINT.jpg', blob: res.pf.jpg });
       let n = 0;
       for (const f of files) {
         const r = await fetch('https://content.dropboxapi.com/2/files/upload', {
@@ -763,8 +796,8 @@
     });
     await soft('nbe', async () => {
       if (!status || !status.nbe) return { skip: true, text: 'NBE is not set up on the server' };
-      if (!design) throw new Error('No print file to send');
-      await api.post('/nbe/vendor-image', { url: design.print, sku: res.sku, filename: safe(draft.title) + '_' + res.sku + '.jpg' });
+      if (!res.design) throw new Error('No print file to send');
+      await api.post('/nbe/vendor-image', { url: res.design.print, sku: res.sku, filename: safe(draft.title) + '_' + res.sku + '.jpg' });
       return 'Vendor image "' + res.sku + '" uploaded';
     });
     log.add('publish', 'Published "' + draft.title + '" as draft, SKU ' + res.sku + ' (' + res.images.length + ' images)');

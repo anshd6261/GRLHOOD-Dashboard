@@ -617,7 +617,8 @@ select.in { appearance: none; cursor: pointer; background-image: linear-gradient
 .lrow.off .lthumb, .lrow.off .lmeta { opacity: .42; }
 
 /* ------------------------------------------------------------- stage/art */
-.stagewrap { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+/* the stage stays put while the controls beside it scroll */
+.stagewrap { display: flex; flex-direction: column; align-items: center; gap: 16px; position: sticky; top: 0; align-self: start; }
 .hint { font-size: 14px; color: var(--mute); text-align: center; }
 .stage {
   position: relative;
