@@ -393,8 +393,9 @@ function mountPipeline(app) {
         const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ title } } } }`, { id: pid });
         let seoVar = 'Tough Case';
         for (const sm of SEO_MAP) { if (pv.product.variants.nodes.some((v) => v.title.includes(sm[0]))) { seoVar = sm[1]; break; } }
-        const seoTitle = String(b.seoTitle || '').trim() || (title + ' — Phone Case | GIRLHOOD ' + seoVar);
-        const seoDesc = String(b.seoDescription || '').trim();
+        const seoTitle = String(b.seoTitle || '').trim() || (title + ' ' + seoVar + ' Phone Case | iPhone & Android | GRLHOOD').slice(0, 68);
+        const seoDesc = String(b.seoDescription || '').trim()
+            || (title + ' phone case for iPhone and Android. ' + seoVar + ', raised camera lip and wireless-charging friendly. Pick your exact model. Printed in India by GRLHOOD.').slice(0, 230);
         const bodyHtml = String(b.descriptionHtml || '');
         const handle = String(b.handle || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
         const extraTags = (b.tags || []).map((t) => String(t).trim()).filter(Boolean);

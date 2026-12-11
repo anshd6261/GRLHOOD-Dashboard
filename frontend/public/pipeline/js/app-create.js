@@ -16,7 +16,7 @@
     sel: '', slot: '', link: true, bg: '#ffffff', device: '', viewIds: null, pv: '',
     colors: [], styles: [], groups: [], tags: [], colorHexes: {}, palette: [],
     descriptionHtml: '', descTouched: false, seoTitle: '', seoDescription: '', seoTouched: false, handle: '', handleTouched: false, status: 'DRAFT',
-    rev: 1, plan: {}, running: false, result: null, error: '', resume: null, partial: ''
+    savedId: '', rev: 1, plan: {}, running: false, result: null, error: '', resume: null, partial: ''
   });
   let C = fresh();
   let gen = 0;
@@ -128,6 +128,7 @@
   window.addEventListener('keydown', (e) => {
     if (S.tab !== 'create' || C.running) return;
     const k = (e.key || '').toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && k === 's') { e.preventDefault(); saveDesign().then((id) => { if (id && UI.designsReload) UI.designsReload(); }); return; }
     if (!(e.metaKey || e.ctrlKey) || (k !== 'z' && k !== 'y')) return;
     const t = e.target;
     if (t && /^(input|textarea|select)$/i.test(t.tagName) && t.type !== 'range' && t.type !== 'checkbox') return;
@@ -135,6 +136,103 @@
     const did = (k === 'y' || e.shiftKey) ? redo() : undo();
     toast(did ? ((k === 'y' || e.shiftKey) ? 'Redone' : 'Undone') : 'Nothing to ' + ((k === 'y' || e.shiftKey) ? 'redo' : 'undo'));
   });
+
+  // --------------------------------------------------- saved designs
+  /* A design is the editable state as JSON plus one PNG per layer, so it
+     reopens exactly as it was left, on this device, without publishing. */
+  async function pngOf(img, w, hgt) {
+    const W = w || img.width, H = hgt || img.height;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(img, 0, 0, W, H);
+    return new Promise((res) => c.toBlob(res, 'image/png'));
+  }
+  async function thumbOf() {
+    const T = S.T; if (!T) return null;
+    const views = chosen(T); const v = views[0] || G.sortedViews(T.rig, true)[0];
+    if (!v) return null;
+    try {
+      const out = await G.renderViews(T, draft(), [v]);
+      return out[0] ? out[0].blob : null;
+    } catch (e) { return pngOf(C.layers[0].img, 400, Math.round(400 * C.layers[0].img.height / C.layers[0].img.width)); }
+  }
+  async function saveDesign(quiet) {
+    if (!liveLayers().length) { toast('Add an image first', 'bad'); return ''; }
+    if (!C.title.trim()) { toast('Give the product a name', 'bad'); return ''; }
+    /* a design saved before the Details step still carries its SEO, so a
+       bulk run never publishes a product with an empty page title */
+    if (!C.handleTouched) C.handle = autoHandle();
+    if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); }
+    if (!C.descTouched) C.descriptionHtml = buildDescription(S.T);
+    const id = C.savedId || ('d' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    for (const L of C.layers) if (!(await G.designs.art.has(id, L.id))) await G.designs.art.put(id, L.id, await pngOf(L.img));
+    let thumb = null; try { thumb = await thumbOf(); } catch (e) { /* a thumbnail is a nicety */ }
+    const prev = await G.designs.get(id);
+    await G.designs.put({
+      id, title: C.title.trim(), state: snapshot(),
+      thumb: thumb || (prev && prev.thumb) || null,
+      tplId: S.T ? S.T.rec.id : '', tplName: S.T ? S.T.rec.name : '',
+      views: C.viewIds ? C.viewIds.size : 0, status: C.status,
+      colors: C.colors.slice(), styles: C.styles.slice(), groups: C.groups.slice(),
+      publishedAt: (prev && prev.publishedAt) || 0, sku: (prev && prev.sku) || '', admin: (prev && prev.admin) || '',
+      createdAt: (prev && prev.createdAt) || Date.now()
+    });
+    C.savedId = id;
+    if (!quiet) toast('Saved to Designs', 'ok');
+    return id;
+  }
+  async function hydrate(rec) {
+    const d = JSON.parse(rec.state);
+    for (const l of d.layers) {
+      const n = parseInt(String(l.id).replace(/\D/g, ''), 10);
+      if (n > uid) uid = n;
+      const blob = await G.designs.art.get(rec.id, l.id);
+      if (blob) pool.set(l.id, await createImageBitmap(blob));
+    }
+  }
+  async function openDesign(id) {
+    const rec = await G.designs.get(id);
+    if (!rec) { toast('That design is no longer on this device', 'bad'); return false; }
+    if (rec.tplId && (!S.T || S.T.rec.id !== rec.tplId)) {
+      try { await UI.useTemplate(rec.tplId, true); } catch (e) { toast('Its mockup, ' + (rec.tplName || 'unknown') + ', is not on this device', 'bad'); return false; }
+    }
+    await hydrate(rec);
+    C = fresh(); restore(rec.state);
+    C.savedId = id; C.step = 1;
+    C.palette = C.layers[0] ? paletteOf(C.layers[0].img) : [];
+    hist.past.length = 0; hist.future.length = 0; hist.on = false;
+    UI.go('create');
+    return true;
+  }
+  /* Everything one saved design needs to publish on its own, with the
+     editor left exactly as the user has it. */
+  async function jobOf(rec) {
+    const T = S.T;
+    if (!T || T.rec.id !== rec.tplId) throw new Error('Load the mockup "' + (rec.tplName || rec.tplId) + '" first');
+    const d = JSON.parse(rec.state);
+    const layers = [];
+    for (const l of d.layers) {
+      const blob = await G.designs.art.get(rec.id, l.id);
+      if (!blob) continue;
+      layers.push({ id: l.id, img: await createImageBitmap(blob), name: l.name, on: l.on, opacity: l.opacity, blend: l.blend, adj: l.adj });
+    }
+    if (!layers.filter((l) => l.on !== false).length) throw new Error('No artwork saved with it');
+    const all = G.sortedViews(T.rig, true);
+    const want = d.viewIds ? new Set(d.viewIds) : null;
+    const views = want ? all.filter((v) => want.has(v.id)) : all;
+    const hexes = {}; (d.colors || []).forEach((c) => { if (d.colorHexes && d.colorHexes[c]) hexes[c] = d.colorHexes[c]; });
+    return {
+      T, views: views.length ? views : all,
+      draft: {
+        title: (d.title || rec.title || '').trim(), layers, place: d.place, slotBg: d.slotBg,
+        designAdj: d.designAdj, finalAdj: d.finalAdj, bg: '#ffffff', device: d.device,
+        colors: d.colors, styles: d.styles, groups: d.groups, tags: d.tags, colorHexes: hexes,
+        descriptionHtml: d.descriptionHtml, seoTitle: d.seoTitle, seoDescription: d.seoDescription,
+        handle: d.handle, status: d.status || 'DRAFT', rev: 1
+      },
+      status: d.status || 'DRAFT'
+    };
+  }
+  UI.creator = { save: saveDesign, open: openDesign, job: jobOf, currentId: () => C.savedId, busy: () => C.running };
 
   // ------------------------------------------------------------- art
   async function addArt(files) {
@@ -881,6 +979,12 @@
       try {
         C.result = await G.publish(T, draft(), views, S.status, (id, state, msg) => { on(id, state, msg); }, C.resume || null);
         C.resume = null;
+        if (C.savedId) {
+          try {
+            const rec = await G.designs.get(C.savedId);
+            if (rec) { rec.publishedAt = Date.now(); rec.sku = C.result.sku || ''; rec.admin = C.result.admin || ''; await G.designs.put(rec); if (UI.designsReload) UI.designsReload(); }
+          } catch (e) { /* the product is live either way */ }
+        }
         toast('"' + C.title.trim() + '" is in Shopify', 'ok');
       } catch (e) {
         C.error = e.message;
@@ -924,8 +1028,11 @@
     const steps = h('nav', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) },
       h('span', { class: 'n' }, i < C.step ? UI.icon('check') : String(i + 1)), name)));
     const body = [artStep, designStep, viewsStep, finishStep, detailsStep, publishStep][C.step](T);
+    const acts = h('div', { class: 'row', style: { gap: '10px' } },
+      C.layers.length ? h('button', { class: 'btn', disabled: C.running, onclick: async () => { const id = await saveDesign(); if (id) { if (UI.designsReload) UI.designsReload(); UI.render(); } } }, C.savedId ? 'Save' : 'Save for later') : null,
+      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false; UI.render(); } } }, 'Start over') : null);
     return page('Case Creator', C.title ? C.title : 'One artwork in, a full product out.',
-      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false; UI.render(); } } }, 'Start over') : null,
+      C.layers.length ? acts : null,
       steps, body);
   };
   const prevChange = UI.onTemplateChange;

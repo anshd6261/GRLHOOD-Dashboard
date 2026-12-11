@@ -97,6 +97,20 @@
     }
   };
 
+  /* Saved designs: a product built in the Creator but not published yet.
+     The editable state is JSON; each layer's artwork is a PNG beside it. */
+  const designs = {
+    async list() { return (await idb.all('drafts')).sort((a, b) => b.updatedAt - a.updatedAt); },
+    get: (id) => idb.get('drafts', id),
+    async put(rec) { rec.updatedAt = Date.now(); await idb.put('drafts', rec); return rec; },
+    async remove(id) { await idb.del('drafts', id); await idb.delPrefix('images', 'D:' + id + '/'); },
+    art: {
+      put: (id, k, blob) => idb.put('images', blob, 'D:' + id + '/' + k),
+      get: (id, k) => idb.get('images', 'D:' + id + '/' + k),
+      has: (id, k) => idb.has('images', 'D:' + id + '/' + k)
+    }
+  };
+
   // ---------------------------------------------------------------- API
   const api = {
     base() { return (settings.get().apiBase || '').replace(/\/+$/, ''); },
@@ -861,7 +875,7 @@
   }
 
   Object.assign(G, {
-    uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, cloud, STEPS,
+    uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, designs, cloud, STEPS,
     autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);

@@ -44,12 +44,14 @@
     products: 'M4 7.5 12 3l8 4.5v9L12 21l-8-4.5zM4 7.5 12 12l8-4.5M12 12v9',
     mockups: 'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7h3v3H9z',
     models: 'M4 6h16M4 12h16M4 18h10',
+    designs: 'M4 5.5A1.5 1.5 0 0 1 5.5 4h4l1.5 2h7.5A1.5 1.5 0 0 1 20 7.5v11A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5z',
     settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.200L14.200 3h-4l-.4 2.700a7 7 0 0 0-2 1.200l-2.300-1-2 3.400 2 1.500a7 7 0 0 0 0 2.400l-2 1.500 2 3.400 2.300-1a7 7 0 0 0 2 1.200l.4 2.700h4l.4-2.700a7 7 0 0 0 2-1.200l2.300 1 2-3.400-2-1.500c.1-.4.1-.8.1-1.200z',
     eye: 'M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     eyeoff: 'M3 3l18 18M10.500 6.200A9 9 0 0 1 12 6c6.500 0 10 6 10 6a17 17 0 0 1-3 3.700M6.300 7.700A17 17 0 0 0 2 12s3.500 6 10 6a9 9 0 0 0 3.300-.6',
     up: 'M12 19V5M5 12l7-7 7 7', down: 'M12 5v14M5 12l7 7 7-7', check: 'M5 12.500l4.500 4.500L19 7.500', x: 'M6 6l12 12M18 6 6 18',
     cloud: 'M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500 4.300 4.300 0 0 1 17.500 18zM12 12v6M9.500 14.500 12 12l2.500 2.500',
-    link: 'M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1'
+    link: 'M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1',
+    trash: 'M4 7h16M10 7V5h4v2M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.4h7a1.5 1.5 0 0 0 1.5-1.4L18 7M10 11v6M14 11v6'
   };
   function icon(name) {
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -151,7 +153,7 @@
   };
 
   // ------------------------------------------------------------ shell
-  const TABS = [['home', 'Home'], ['create', 'Create'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
+  const TABS = [['home', 'Home'], ['create', 'Create'], ['designs', 'Designs'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
   function paintNav() {
     const nav = $('#nav');
     nav.replaceChildren();
@@ -166,6 +168,7 @@
   function go(tab) {
     S.tab = tab;
     if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+    if (UI.onTab) UI.onTab(tab);
     render();
     window.scrollTo(0, 0);
   }
