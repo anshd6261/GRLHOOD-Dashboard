@@ -13,6 +13,7 @@
 const express = require('express');
 const axios = require('axios');
 const { graphqlRequest } = require('./shopify');
+const dropbox = require('./dropbox');
 
 const MAX_PRINT = 14 * 1024 * 1024;   /* a 2000x3478 JPEG is about 1-3 MB */
 const MAX_PREVIEW = 2 * 1024 * 1024;
@@ -160,9 +161,33 @@ function mountCustomCase(app) {
         next();
     };
 
+    /* /CUSTOM CASES/December 2026/2026-12-12/GRLC-1234 - iPhone 17 Pro - Double Armoured/ */
+    async function toDropbox(sku, model, caseType, printBuf, preview) {
+        if (!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET)) return null;
+        const now = new Date(Date.now() + 330 * 60000); /* India time */
+        const month = now.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }) + ' ' + now.getUTCFullYear();
+        const day = now.toISOString().slice(0, 10);
+        const safe = (x) => String(x || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const name = [sku, safe(model), safe(caseType)].filter(Boolean).join(' - ');
+        const dir = '/CUSTOM CASES/' + month + '/' + day + '/' + name;
+        const token = await dropbox.getAccessToken();
+        const info = [
+            'SKU: ' + sku, 'Phone: ' + (model || '-'), 'Case: ' + (caseType || '-'),
+            'Saved: ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' IST', '',
+            sku + '_PRINT.jpg is the file to print.'
+        ].join('\n');
+        await Promise.all([
+            dropbox.uploadFile(token, dir + '/' + sku + '_PRINT.jpg', printBuf),
+            dropbox.uploadFile(token, dir + '/' + sku + '_PREVIEW.' + preview.kind.ext, preview.buf),
+            dropbox.uploadFile(token, dir + '/' + sku + ' details.txt', Buffer.from(info, 'utf-8'))
+        ]);
+        return dir;
+    }
+
     r.get('/health', h(async () => ({
         shopify: !!(process.env.SHOPIFY_STORE_DOMAIN && process.env.SHOPIFY_CLIENT_ID),
-        nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY)
+        nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY),
+        dropbox: !!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET)
     })));
 
     /* The shopper pressed Add to bag. Keep the two images and hand back the SKU
@@ -176,8 +201,14 @@ function mountCustomCase(app) {
         const model = clean(req.body.model, 60);
         const caseType = clean(req.body.caseType, 40);
 
-        const printFile = await putFile(print.buf, sku + '_PRINT.jpg', 'image/jpeg');
-        const previewFile = await putFile(preview.buf, sku + '_PREVIEW.' + preview.kind.ext, preview.kind.mime);
+        /* Shopify Files (for the bag and the order) and the Dropbox copy go up together */
+        const [printFile, previewFile, box] = await Promise.all([
+            putFile(print.buf, sku + '_PRINT.jpg', 'image/jpeg'),
+            putFile(preview.buf, sku + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
+            toDropbox(sku, model, caseType, print.buf, preview).catch((e) => {
+                console.warn('[CUSTOM] dropbox', sku, e.message); return null;
+            })
+        ]);
 
         console.log('[CUSTOM] design', sku, model || '-', caseType || '-',
             Math.round(print.buf.length / 1024) + 'KB print');
@@ -185,7 +216,8 @@ function mountCustomCase(app) {
         return {
             sku,
             print: printFile.url, printId: printFile.id,
-            preview: previewFile.url, previewId: previewFile.id
+            preview: previewFile.url, previewId: previewFile.id,
+            dropbox: box || null
         };
     }));
 
