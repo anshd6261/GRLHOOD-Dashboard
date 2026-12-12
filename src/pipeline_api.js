@@ -487,7 +487,8 @@ function mountPipeline(app) {
         const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ id title } } } }`, { id: pid });
         const variants = pv.product.variants.nodes;
         const d = await gql(`mutation($pid:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$pid, variants:$v){ userErrors{ field message } } }`,
-            { pid, v: variants.map((v) => ({ id: v.id, inventoryItem: { sku }, taxable: true })) });
+            /* no tax is charged on these, and they never run out of stock */
+            { pid, v: variants.map((v) => ({ id: v.id, inventoryItem: { sku, tracked: false }, taxable: false, inventoryPolicy: 'CONTINUE' })) });
         fail(d.productVariantsBulkUpdate.userErrors, 'set SKU');
         return { sku, variants };
     }));

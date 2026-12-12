@@ -9,6 +9,8 @@
   const defPlace = () => ({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false });
   const defAdj = () => Object.assign({}, E.ADJ);
   let uid = 0;
+  const MARK_ID = 'grlmark';
+  const isMark = (L) => !!(L && L.id === MARK_ID);
 
   const fresh = () => ({
     step: 0, title: '',
@@ -248,6 +250,7 @@
       if (!C.title) C.title = L.name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
     }
     if (!added) return;
+    await ensureMark();
     C.rev++; C.palette = paletteOf(C.layers[0].img); C.result = null; C.plan = {};
     mark(); UI.render();
   }
@@ -284,8 +287,32 @@
   }
   function placeOf(slot, id) {
     if (!C.place[slot]) C.place[slot] = {};
-    if (!C.place[slot][id]) C.place[slot][id] = defPlace();
+    if (!C.place[slot][id]) {
+      const L = C.layers.filter((x) => x.id === id)[0];
+      const size = S.T && S.T.tpl && S.T.tpl.slotSize(slot);
+      C.place[slot][id] = (isMark(L) && size && L.img)
+        ? G.markPlace(size, L.img, G.settings.get().mark)
+        : defPlace();
+    }
     return C.place[slot][id];
+  }
+
+  /* the GRL mark rides on top of every design and prints with it */
+  async function ensureMark() {
+    const m = G.settings.get().mark;
+    const has = C.layers.filter(isMark)[0];
+    if (!m.on) { if (has) C.layers = C.layers.filter((L) => !isMark(L)); return; }
+    let img;
+    try { img = G.tintMark(await G.markImage(), m.color); } catch (e) { return; }
+    if (has) { has.img = img; has.color = m.color; }
+    else C.layers.push({ id: MARK_ID, img, name: 'GRL mark', on: true, opacity: m.opacity, blend: m.blend, adj: defAdj(), color: m.color });
+    /* always last, so nothing is ever drawn over it */
+    const i = C.layers.findIndex(isMark);
+    if (i >= 0 && i !== C.layers.length - 1) C.layers.push(C.layers.splice(i, 1)[0]);
+  }
+  function retintMark(hex) {
+    const L = C.layers.filter(isMark)[0]; if (!L) return;
+    G.markImage().then((raw) => { L.img = G.tintMark(raw, hex); L.color = hex; C.rev++; C.result = null; UI.render(); });
   }
   /* copies the active slot's placements to the other slots, scaled to their size */
   function linkSlots(T) {
@@ -576,7 +603,9 @@
       const i = C.layers.indexOf(L);
       const th = h('canvas', { class: 'lthumb', width: 40, height: 50 });
       const k = Math.min(40 / L.img.width, 50 / L.img.height);
-      const tx = th.getContext('2d'); tx.drawImage(L.img, (40 - L.img.width * k) / 2, (50 - L.img.height * k) / 2, L.img.width * k, L.img.height * k);
+      const tx = th.getContext('2d');
+      if (isMark(L)) { tx.fillStyle = '#2b2b30'; tx.fillRect(0, 0, 40, 50); }
+      tx.drawImage(L.img, (40 - L.img.width * k) / 2, (50 - L.img.height * k) / 2, L.img.width * k, L.img.height * k);
       return h('div', { class: 'lrow' + (L.id === C.sel ? ' on' : '') + (L.on === false ? ' off' : ''), onclick: () => { C.sel = L.id; UI.render(); } },
         th,
         h('div', { class: 'lmeta' }, h('b', null, L.name), h('small', null, L.blend === 'normal' ? Math.round(L.opacity * 100) + '%' : L.blend + ' · ' + Math.round(L.opacity * 100) + '%')),
@@ -584,7 +613,7 @@
           h('button', { class: 'ibtn', title: L.on === false ? 'Show' : 'Hide', onclick: (e) => { e.stopPropagation(); L.on = L.on === false; C.rev++; C.result = null; UI.render(); } }, icon(L.on === false ? 'eyeoff' : 'eye')),
           h('button', { class: 'ibtn', title: 'Move up', disabled: i === C.layers.length - 1, onclick: (e) => { e.stopPropagation(); C.layers.splice(i + 1, 0, C.layers.splice(i, 1)[0]); C.rev++; UI.render(); } }, icon('up')),
           h('button', { class: 'ibtn', title: 'Move down', disabled: i === 0, onclick: (e) => { e.stopPropagation(); C.layers.splice(i - 1, 0, C.layers.splice(i, 1)[0]); C.rev++; UI.render(); } }, icon('down')),
-          h('button', { class: 'ibtn danger', title: 'Remove', onclick: (e) => { e.stopPropagation(); removeLayer(L.id); } }, '×')));
+          isMark(L) ? null : h('button', { class: 'ibtn danger', title: 'Remove', onclick: (e) => { e.stopPropagation(); removeLayer(L.id); } }, '×')));
     }));
 
     const bgIn = h('input', { type: 'color', value: C.slotBg[C.slot] || '#ffffff', oninput: (e) => { C.slotBg[C.slot] = e.target.value; changed(); } });
@@ -600,6 +629,13 @@
         h('button', { class: 'btn sm', onclick: () => { P().flipX = !P().flipX; changed(); } }, 'Flip'),
         h('button', { class: 'btn sm', onclick: () => { P().dx = 0; P().dy = 0; changed(); } }, 'Centre'),
         h('button', { class: 'btn sm ghost', onclick: () => { C.place[C.slot][C.sel] = defPlace(); changed(); } }, 'Reset')),
+      isMark(sel()) ? field('Mark colour', h('div', { class: 'row wrap' },
+        h('input', { type: 'color', value: (sel() || {}).color || '#ffffff', oninput: (e) => retintMark(e.target.value) }),
+        ...['#ffffff', '#111111', '#f3c6d5', '#c9a6b6'].map((hex) => h('button', {
+          class: 'sw' + ((sel() || {}).color === hex ? ' on' : ''), style: 'background:' + hex,
+          title: hex, onclick: () => retintMark(hex)
+        })),
+        h('button', { class: 'btn sm ghost', onclick: () => { const L = sel(); if (L) { L.on = L.on === false; C.rev++; C.result = null; UI.render(); } } }, (sel() || {}).on === false ? 'Show mark' : 'Hide mark'))) : null,
       field('Behind the design', h('div', { class: 'row' }, bgIn,
         h('button', { class: 'btn sm ghost', onclick: () => { C.slotBg[C.slot] = ''; changed(); } }, 'Transparent'))));
 

@@ -332,6 +332,55 @@
       h('div', { class: 'row' }, h('button', { class: 'btn', disabled: !S.online, onclick: async () => { await pushSettings(); toast('Defaults saved for every device', 'ok'); } }, 'Save for every device'),
         null));
 
+    /* the GRL mark every case is printed with: its default size, place and colour */
+    const markCard = (function () {
+      const m = Object.assign({}, G.settings.get().mark);
+      const cv = h('canvas', { class: 'markpv' });
+      const save = (patch) => { Object.assign(m, patch); G.settings.set({ mark: m }); draw(); };
+      let busy = 0;
+      async function draw() {
+        const T = S.T;
+        if (!T) { const x = cv.getContext('2d'); cv.width = 320; cv.height = 400; x.fillStyle = '#1b1b1f'; x.fillRect(0, 0, 320, 400); return; }
+        const me = ++busy;
+        try {
+          const img = G.tintMark(await G.markImage(), m.color);
+          if (me !== busy) return;
+          const key = G.slotKeys(T.rig, 'primary')[0] || G.slotKeys(T.rig)[0];
+          const size = T.tpl.slotSize(key);
+          const L = { id: 'grlmark', img, on: m.on, opacity: m.opacity, blend: m.blend };
+          const d = { layers: [L], place: { [key]: { grlmark: G.markPlace(size, img, m) } }, slotBg: {}, bg: '#ffffff', device: '', rev: Date.now() };
+          const v = G.sortedViews(T.rig, true)[0];
+          if (!v) return;
+          const out = E.render(T.tpl, G.viewState(T, v, { slots: G.slotCanvases(T, d, 1), bg: '#ffffff', device: '' }), { scale: Math.min(1, 420 / T.tpl.W) });
+          paint(cv, out);
+        } catch (e) { /* the mark file or the mockup is not there yet */ }
+      }
+      const sl = (label, key, min, max, step, scale) => {
+        const out = h('output', null, String(Math.round(m[key] * (scale || 1))));
+        return h('div', { class: 'slider' }, h('label', null, label),
+          h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(m[key] * (scale || 1)),
+            oninput: (e) => { out.textContent = e.target.value; save({ [key]: Number(e.target.value) / (scale || 1) }); } }), out);
+      };
+      setTimeout(draw, 60);
+      return h('div', { class: 'card stack s' },
+        h('div', { class: 'row between' }, h('h2', null, 'GRL mark'),
+          h('button', { class: 'btn sm', onclick: () => save({ on: !m.on }) }, m.on ? 'On' : 'Off')),
+        h('p', { class: 'sub' }, 'Printed on top of every design. New products start from this.'),
+        h('div', { class: 'grid g2' },
+          h('div', { class: 'stack s' },
+            sl('Size', 'w', 4, 60, 1, 100),
+            sl('Across', 'dx', -45, 45, 1, 100),
+            sl('Down', 'dy', -45, 45, 1, 100),
+            sl('Opacity', 'opacity', 10, 100, 1, 100),
+            field('Colour', h('div', { class: 'row wrap' },
+              h('input', { type: 'color', value: m.color, oninput: (e) => save({ color: e.target.value }) }),
+              ...['#ffffff', '#111111', '#f3c6d5', '#c9a6b6'].map((hex) => h('button', { class: 'sw', style: 'background:' + hex, title: hex, onclick: () => save({ color: hex }) })))),
+            field('Blend', UI.select(Object.keys(E.BLEND).map((b2) => [b2, b2[0].toUpperCase() + b2.slice(1).replace(/-/g, ' ')]), m.blend, (b2) => save({ blend: b2 }), 'in sm')),
+            h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => save({ dx: 0 }) }, 'Centre across'),
+              h('button', { class: 'btn sm ghost', onclick: () => { Object.assign(m, { on: true, w: 0.20, dx: 0, dy: 0.345, color: '#ffffff', blend: 'normal', opacity: 1 }); G.settings.set({ mark: m }); render(); } }, 'Reset'))),
+          h('div', { class: 'stack s' }, cv, h('p', { class: 'sub' }, S.T ? 'On a blank case' : 'Open a mockup to see it'))));
+    })();
+
     /* one picked colour becomes the three-stop swatch the storefront draws */
     const mix = (hex, to, f) => {
       const n = parseInt((hex || '#888888').slice(1), 16), m = parseInt(to.slice(1), 16);
@@ -404,6 +453,7 @@
       h('div', { class: 'stack big' },
         h('div', { class: 'grid g-side' }, conn, tools),
         defaults,
+        markCard,
         h('div', { class: 'stack s' },
           h('div', { class: 'secthead' }, h('h3', null, 'Storefront vocabulary'), h('span', { class: 'sub' }, 'Shared by every device')),
           h('div', { class: 'gauto', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' } },

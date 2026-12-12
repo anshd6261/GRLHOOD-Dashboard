@@ -31,12 +31,16 @@
     templateHandle: 'template-case',
     slotPrimary: 'armoured design', slotSecondary: 'glass design',
     deviceGroup: 'device', bgLayer: 'BACKGROUND COLOR ELEMENT LINKED',
-    maxWidth: 1080, minKB: 100, maxKB: 130, printQuality: 1
+    maxWidth: 1080, minKB: 100, maxKB: 130, printQuality: 1,
+    /* the GRL mark printed on every case: share of the slot width, and where its
+       centre sits as a share of the slot, measured from the middle */
+    mark: { on: true, w: 0.20, dx: 0, dy: 0.345, color: '#ffffff', blend: 'normal', opacity: 1 }
   };
   const settings = {
     get() {
       try {
         const s = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('grl_pipe_settings') || '{}'));
+        s.mark = Object.assign({}, DEFAULTS.mark, s.mark || {});
         /* the first version capped images at 100-120 KB, well under what the store's own images weigh */
         if (+s.maxKB === 120 || +s.maxKB === 240) { s.minKB = DEFAULTS.minKB; s.maxKB = DEFAULTS.maxKB; }
         return s;
@@ -655,6 +659,38 @@
   // -------------------------------------------------------------- render
   /* draft: { title, art (ImageBitmap), place: { slotKey: {...} }, bg, device, viewIds } */
   /* the design layers of one slot, bottom first, with that slot's placements */
+  /* the flat GRL mark, kept white so any colour can be printed through it */
+  let markRaw = null, markTints = new Map();
+  function markImage() {
+    if (markRaw) return markRaw;
+    markRaw = new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('the GRL mark could not be loaded'));
+      i.src = 'img/grl-mark.png';
+    });
+    return markRaw;
+  }
+  function tintMark(img, color) {
+    const key = (color || '#ffffff').toLowerCase();
+    if (markTints.has(key)) return markTints.get(key);
+    const c = E.mk(img.width, img.height), x = E.ctxOf(c);
+    x.drawImage(img, 0, 0);
+    x.globalCompositeOperation = 'source-in';
+    x.fillStyle = key; x.fillRect(0, 0, c.width, c.height);
+    markTints.set(key, c);
+    return c;
+  }
+  /* where the mark sits by default in a slot of this size */
+  function markPlace(size, img, m) {
+    const base = Math.min(size.w / img.width, size.h / img.height);
+    return {
+      fit: 'contain', rot: 0, flipX: false,
+      scale: (m.w * size.w) / (img.width * base),
+      dx: Math.round(m.dx * size.w), dy: Math.round(m.dy * size.h)
+    };
+  }
+
   function slotItems(draft, pk) {
     const place = (draft.place && draft.place[pk]) || {};
     const layers = draft.layers && draft.layers.length ? draft.layers
@@ -884,6 +920,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, designs, cloud, STEPS,
-    autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
+    autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);
