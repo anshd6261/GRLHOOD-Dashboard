@@ -165,7 +165,7 @@
   }
   async function thumbOf() {
     const T = S.T; if (!T) return null;
-    const views = chosen(T); const v = views[0] || G.sortedViews(T.rig, true)[0];
+    const v = G.previewOrder(chosen(T))[0] || G.previewOrder(G.sortedViews(T.rig, true))[0];
     if (!v) return null;
     try {
       const out = await G.renderViews(T, draft(), [v]);
@@ -550,7 +550,7 @@
     if (!keys.length) return h('div', { class: 'note' }, 'No design slot. Mark one in Mockups › Slots & colours.');
     if (keys.indexOf(C.slot) < 0) C.slot = G.slotKeys(T.rig, 'primary')[0] || keys[0];
     if (!C.layers.some((l) => l.id === C.sel)) C.sel = C.layers.length ? C.layers[C.layers.length - 1].id : '';
-    const views = chosenOrAll(T);
+    const views = G.previewOrder(chosenOrAll(T));
     if (!views.some((v) => v.id === C.pv)) C.pv = proView(views);
     const sel = () => C.layers.filter((l) => l.id === C.sel)[0];
     const P = () => placeOf(C.slot, C.sel);
@@ -828,7 +828,7 @@
   let designTab = 'Transform';
   /* the preview opens on the iPhone 17 Pro mockup when the mockup has one */
   function proView(views) {
-    const v = views.filter((x) => x.group === '17p-18p')[0] || views[0];
+    const v = G.previewOrder(views)[0];
     return v ? v.id : '';
   }
   function chosenOrAll(T) {
@@ -859,10 +859,10 @@
       });
       return h('section', { class: 'stack s' }, h('div', { class: 'secthead' }, h('h3', null, title), h('span', { class: 'dim small' }, note)), grid);
     };
-    const gal = all.filter((v) => v.kind !== 'model'), mod = all.filter((v) => v.kind === 'model');
+    const gal = all.filter((v) => v.kind !== 'model'), mod = G.previewOrder(all.filter((v) => v.kind === 'model'));
     const left = h('div', { class: 'stack big' },
-      section('Gallery views', gal.length + ' available', gal),
-      section('Phone models', mod.length + ' available · 13 Pro to 16 Pro use the gallery views', mod));
+      section('Phone models', mod.length + ' available · newest first · 13 Pro to 16 Pro use the gallery views', mod),
+      section('Gallery views', gal.length + ' available', gal));
     const renderAll = () => {
       const mine = ++gen, slots = previewSlots(T), cache = new Map();
       let i = 0;
@@ -891,7 +891,7 @@
 
   // ---------------------------------------------------------- step 3
   function finishStep(T) {
-    const views = chosen(T);
+    const views = G.previewOrder(chosen(T));
     if (!views.some((v) => v.id === C.pv)) C.pv = proView(views);
     const before = h('canvas', { width: 8, height: 10 }), after = h('canvas', { width: 8, height: 10 });
     let raw = null, timer = 0;
@@ -1073,7 +1073,7 @@
   const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
   function detailsStep(T) {
-    const views = chosen(T), first = views[0];
+    const views = G.previewOrder(chosen(T)), first = views[0];
     const cv = h('canvas', { width: 8, height: 10 });
     if (first) setTimeout(() => {
       let c = E.render(T.tpl, G.viewState(T, first, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: 360 / T.tpl.W });

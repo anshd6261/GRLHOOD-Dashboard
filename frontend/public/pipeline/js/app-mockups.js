@@ -232,7 +232,7 @@
   // ------------------------------------------------------------ layers
   function layersTab(T) {
     const tpl = T.tpl, rig = T.rig;
-    const views = G.sortedViews(rig);
+    const views = G.previewOrder(G.sortedViews(rig));
     if (!M.base || !rig.views.some((v) => v.id === M.base)) M.base = views[0] ? views[0].id : '';
     const base = () => rig.views.filter((v) => v.id === M.base)[0] || views[0];
     if (!M.vis) M.vis = Object.assign({}, base().vis);

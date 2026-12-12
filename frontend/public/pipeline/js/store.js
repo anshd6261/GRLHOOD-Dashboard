@@ -411,6 +411,14 @@
     return rig.views.filter((v) => !onlyOn || v.on).slice().sort((a, b) =>
       (a.kind === 'model') - (b.kind === 'model') || (a.kind === 'model' ? mrank(a) - mrank(b) : caseRank(a.case) - caseRank(b.case) || a.num - b.num));
   }
+  /* the order every preview uses: the iPhone 17 Pro mockup first, the other phone models
+     newest to oldest, then the gallery views (the 13 Pro to 16 Pro mockup). Publishing keeps
+     sortedViews' order, which is the store's image order. */
+  const PREVIEW_MODEL_ORDER = ['17p-18p', 'duo-1', 'duo-2', 'duo', 'air', '16-17', '16-17e', '14-15-plus', '13-14-15', '11-12-pro', '11-12'];
+  function previewOrder(views) {
+    const r = (v) => { if (v.kind !== 'model') return 100; const i = PREVIEW_MODEL_ORDER.indexOf(v.group); return i < 0 ? 50 : i; };
+    return (views || []).map((v, i) => [v, i]).sort((a, b) => r(a[0]) - r(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  }
   /* engine state for one view */
   function viewState(T, view, opt) {
     const o = opt || {}, rig = T.rig, tpl = T.tpl;
@@ -948,6 +956,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, designs, cloud, STEPS,
-    autoRig, detectModelViews, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
+    autoRig, detectModelViews, previewOrder, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);

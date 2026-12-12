@@ -349,7 +349,7 @@
           const size = T.tpl.slotSize(key);
           const L = { id: 'grlmark', img, on: m.on, opacity: m.opacity, blend: m.blend };
           const d = { layers: [L], place: { [key]: { grlmark: G.markPlace(size, img, m) } }, slotBg: {}, bg: '#ffffff', device: '', rev: Date.now() };
-          const v = G.sortedViews(T.rig, true)[0];
+          const v = G.previewOrder(G.sortedViews(T.rig, true))[0];
           if (!v) return;
           const out = E.render(T.tpl, G.viewState(T, v, { slots: G.slotCanvases(T, d, 1), bg: '#ffffff', device: '' }), { scale: Math.min(1, 420 / T.tpl.W) });
           paint(cv, out);
