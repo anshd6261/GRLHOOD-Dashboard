@@ -184,6 +184,24 @@ function mountCustomCase(app) {
         return dir;
     }
 
+    /* the live preview, drawn here so the mockup files never reach the browser */
+    const ccRender = require('./cc_render');
+    const rhits = new Map();
+    r.get('/views', (req, res) => { res.set('Cache-Control', 'public, max-age=600'); res.json({ ok: true, views: ccRender.VIEWS }); });
+    r.post('/render', async (req, res) => {
+        const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unknown';
+        const now = Date.now(), list = (rhits.get(ip) || []).filter((t) => now - t < 60000);
+        if (list.length > 900) return res.status(429).json({ ok: false, error: 'Slow down a little' });
+        list.push(now); rhits.set(ip, list);
+        if (rhits.size > 5000) rhits.clear();
+        try {
+            const img = await ccRender.render(req.body || {});
+            res.set('Cache-Control', 'no-store'); res.type('image/webp').send(img);
+        } catch (e) {
+            res.status(e.code === 409 ? 409 : 400).json({ ok: false, error: String(e.message || e).slice(0, 200) });
+        }
+    });
+
     r.get('/health', h(async () => ({
         shopify: !!(process.env.SHOPIFY_STORE_DOMAIN && process.env.SHOPIFY_CLIENT_ID),
         nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY),

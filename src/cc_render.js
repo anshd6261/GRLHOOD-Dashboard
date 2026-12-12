@@ -1,0 +1,129 @@
+/* Custom GRL Case preview, drawn on the server.
+   The shopper's browser sends its (already adjusted) picture and where it sits;
+   only the finished case picture goes back. The mockup files in cc_assets/
+   (case photo, lighting, bend map per view) never leave the server. */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const sharp = require('sharp');
+
+const DIR = path.join(__dirname, 'cc_assets');
+const SLOTW = 2000, SLOTH = 3478;
+const FITS = JSON.parse(fs.readFileSync(path.join(DIR, 'fits.json'), 'utf8'));
+const KEYS = Object.keys(FITS).filter((k) => /^\d{3}$/.test(k));
+const file = (k, s) => fs.readFileSync(path.join(DIR, k + '-' + s));
+
+/* three box passes each way: close to a 3px Gaussian (same as the old browser code) */
+function soften(a, W, H, r) {
+    const t = new Float32Array(a.length), n = 2 * r + 1;
+    for (let pass = 0; pass < 3; pass++) {
+        for (let y = 0; y < H; y++) {
+            const o = y * W; let acc = 0;
+            for (let k = -r; k <= r; k++) acc += a[o + Math.min(W - 1, Math.max(0, k))];
+            for (let x = 0; x < W; x++) { t[o + x] = acc / n; acc += a[o + Math.min(W - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; }
+        }
+        for (let x = 0; x < W; x++) {
+            let acc = 0;
+            for (let k = -r; k <= r; k++) acc += t[Math.min(H - 1, Math.max(0, k)) * W + x];
+            for (let y = 0; y < H; y++) { a[y * W + x] = acc / n; acc += t[Math.min(H - 1, y + r + 1) * W + x] - t[Math.max(0, y - r) * W + x]; }
+        }
+    }
+}
+
+const rawRGB = (buf, W, H, kernel) => sharp(buf).resize(W, H, { fit: 'fill', kernel: kernel || 'lanczos3' }).removeAlpha().raw().toBuffer();
+
+/* each view unpacked once per warm server, full size or a small card size */
+const VIEW = new Map();
+function viewData(key, w) {
+    const f = FITS[key];
+    if (!f) return null;
+    const W = w ? Math.min(w, f.w) : f.w, H = Math.round(f.h * W / f.w), id = key + '@' + W + (w ? 'c' : '');
+    if (VIEW.has(id)) return VIEW.get(id);
+    const p = (async () => {
+        const [base, gain] = await Promise.all([rawRGB(file(key, 'base.webp'), W, H), rawRGB(file(key, 'gain.webp'), W, H)]);
+        const map = new Float32Array(W * H * 2);
+        let DU = null, DV = null;
+        if (!w) {
+            /* the bend map, stored in 8 bits, softened back into a smooth surface */
+            const uv = await rawRGB(file(key, 'uv.png'), W, H, 'linear');
+            const du = (f.hi[0] - f.lo[0]) / 255, dv = (f.hi[1] - f.lo[1]) / 255;
+            DU = new Float32Array(W * H); DV = new Float32Array(W * H);
+            for (let q = 0; q < W * H; q++) { DU[q] = uv[q * 3] * du + f.lo[0]; DV[q] = uv[q * 3 + 1] * dv + f.lo[1]; }
+            soften(DU, W, H, 3); soften(DV, W, H, 3);
+        }
+        for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+                const i = y * W + x;
+                map[i * 2] = f.u[0] * (x / W) + f.u[1] * (y / H) + f.u[2] + (DU ? DU[i] / SLOTW : 0);
+                map[i * 2 + 1] = f.v[0] * (x / W) + f.v[1] * (y / H) + f.v[2] + (DV ? DV[i] / SLOTH : 0);
+            }
+        }
+        const sw = Math.max(120, Math.round(f.w / Math.max(Math.abs(f.u[0]), Math.abs(f.v[0]))));
+        return { W, H, base, gain, map, sw, sh: Math.round(sw * SLOTH / SLOTW) };
+    })();
+    VIEW.set(id, p);
+    p.catch(() => VIEW.delete(id));
+    return p;
+}
+
+/* the shopper's picture, kept a short while so a drag only sends numbers */
+const ART = new Map();
+const ART_MAX = 60;
+async function putArt(id, b64) {
+    const buf = Buffer.from(String(b64).replace(/^data:[^,]+,/, ''), 'base64');
+    if (!buf.length || buf.length > 3 * 1024 * 1024) throw new Error('The picture is too large');
+    const img = sharp(buf).rotate();
+    const meta = await img.metadata();
+    if (!meta.width || !meta.height) throw new Error('That picture could not be read');
+    const k = Math.min(1, 1200 / Math.max(meta.width, meta.height));
+    const A = Math.max(1, Math.round(meta.width * k)), B = Math.max(1, Math.round(meta.height * k));
+    const data = await img.resize(A, B, { fit: 'fill' }).flatten({ background: '#ffffff' }).removeAlpha().raw().toBuffer();
+    ART.set(id, { data, A, B, t: Date.now() });
+    if (ART.size > ART_MAX) { const old = [...ART.entries()].sort((a, b) => a[1].t - b[1].t)[0]; ART.delete(old[0]); }
+    return ART.get(id);
+}
+
+async function render(o) {
+    const key = String(o.key || '');
+    if (!FITS[key]) throw new Error('Unknown view');
+    const id = String(o.id || '').slice(0, 64);
+    if (!/^[a-z0-9_-]{6,64}$/i.test(id)) throw new Error('Bad picture id');
+    let art = ART.get(id);
+    if (!art && o.art) art = await putArt(id, o.art);
+    if (!art) { const e = new Error('need-art'); e.code = 409; throw e; }
+    art.t = Date.now();
+    const card = !!o.card, w = card ? Math.max(80, Math.min(400, +o.w || 180)) : 0;
+    const V = await viewData(key, w);
+    const zoom = Math.max(1, Math.min(3, +o.zoom || 1)), cx = Math.max(0, Math.min(1, +o.cx || 0.5)), cy = Math.max(0, Math.min(1, isFinite(+o.cy) ? +o.cy : 0.5));
+    const { W, H, base, gain, map, sw, sh } = V, { data: a, A, B } = art;
+    /* the picture fills the print slot (cover), then zoom and position, as the print file does */
+    const k = Math.max(sw / A, sh / B) * zoom, ox = cx * sw - A * k / 2, oy = cy * sh - B * k / 2;
+    const out = Buffer.allocUnsafe(W * H * 3);
+    for (let i = 0, n = W * H; i < n; i++) {
+        let sx = map[i * 2] * (sw - 1), sy = map[i * 2 + 1] * (sh - 1);
+        if (sx < 0) sx = 0; else if (sx > sw - 1) sx = sw - 1;
+        if (sy < 0) sy = 0; else if (sy > sh - 1) sy = sh - 1;
+        const ax = (sx - ox) / k - 0.5, ay = (sy - oy) / k - 0.5;
+        let r = 255, g = 255, b = 255;
+        if (ax > -1 && ay > -1 && ax < A && ay < B) {
+            const x0 = Math.floor(ax), y0 = Math.floor(ay), tx = ax - x0, ty = ay - y0;
+            const xa = x0 < 0 ? 0 : x0, xb = x0 + 1 > A - 1 ? A - 1 : x0 + 1, ya = y0 < 0 ? 0 : y0, yb = y0 + 1 > B - 1 ? B - 1 : y0 + 1;
+            const p00 = (ya * A + xa) * 3, p10 = (ya * A + xb) * 3, p01 = (yb * A + xa) * 3, p11 = (yb * A + xb) * 3;
+            const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+            r = a[p00] * w00 + a[p10] * w10 + a[p01] * w01 + a[p11] * w11;
+            g = a[p00 + 1] * w00 + a[p10 + 1] * w10 + a[p01 + 1] * w01 + a[p11 + 1] * w11;
+            b = a[p00 + 2] * w00 + a[p10 + 2] * w10 + a[p01 + 2] * w01 + a[p11 + 2] * w11;
+        }
+        const j = i * 3;
+        const v0 = base[j] + r * gain[j] / 255, v1 = base[j + 1] + g * gain[j + 1] / 255, v2 = base[j + 2] + b * gain[j + 2] / 255;
+        out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
+    }
+    return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : 84, effort: 2 }).toBuffer();
+}
+
+/* what the page needs to move the picture with a finger: sizes and pan scale only */
+const VIEWS = {};
+KEYS.forEach((k) => { const f = FITS[k]; VIEWS[k] = { w: f.w, h: f.h, ku: f.u[0] || 1.7, kv: f.v[1] || 1.25 }; });
+
+function newArtId() { return crypto.randomBytes(9).toString('hex'); }
+module.exports = { render, VIEWS, newArtId };
