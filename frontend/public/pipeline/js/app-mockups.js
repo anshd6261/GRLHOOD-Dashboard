@@ -403,6 +403,22 @@
   }
 
   // --------------------------------------------------------------- tab
+  /* a displaced layer with no map renders flat; say so instead of letting it look wrong */
+  function missingMaps(T) {
+    const want = new Set(), have = new Set();
+    (T.rig.views || []).forEach(() => {});
+    (T.tpl.m.layers || []).forEach((L) => {
+      const d = L.so && L.so.displace;
+      if (d && d.enabled !== false && d.map) want.add(d.map);
+    });
+    (T.rec.missing || []).forEach((f) => have.add(f));
+    const gone = [...want].filter((f) => !T.tpl.img(f) || have.has(f));
+    if (!gone.length) return null;
+    return h('div', { class: 'note bad' },
+      h('b', null, gone.length + ' displacement map' + (gone.length === 1 ? '' : 's') + ' missing'),
+      h('p', null, 'These layers render flat until the map is here: ' + gone.map((f) => f.split('/').pop()).join(', ') + '. Drop the displacement map PNGs on this tab.'));
+  }
+
   UI.views.mockups = function () {
     loadCloudList();
     const T = S.T;
@@ -437,6 +453,7 @@
       [script, h('button', { class: 'btn', disabled: !S.online, title: S.online ? '' : 'Connect the server first', onclick: pushCloud }, icon('cloud'), 'Save to cloud')],
       h('div', { class: 'stack big' },
         h('div', { class: 'row wrap between' }, h('div', { class: 'row wrap' }, tabs, picker), removeRow),
+        missingMaps(T),
         h('div', { class: 'stack' }, body),
         h('div', { class: 'grid g2 even' }, importer(true), cloudCard())));
   };
