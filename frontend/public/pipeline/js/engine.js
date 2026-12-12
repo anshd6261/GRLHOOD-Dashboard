@@ -389,6 +389,25 @@
      map at scale 100 moves 127 px. Pixels pulled from outside repeat the edge.
      (A layer exported on its own gets the map fitted to its box instead, which is
      why a displaced layer is always rebuilt from its contents, never from its PNG.) */
+  /* a ~Gaussian blur on one channel of RGBA data: three box passes each way */
+  function softenChannel(D, W, H, ch, r) {
+    if (r < 1) return;
+    const n = W * H, a = new Float32Array(n), t = new Float32Array(n), k = 2 * r + 1;
+    for (let i = 0; i < n; i++) a[i] = D[i * 4 + ch];
+    for (let pass = 0; pass < 3; pass++) {
+      for (let y = 0; y < H; y++) {
+        const o = y * W; let acc = 0;
+        for (let j = -r; j <= r; j++) acc += a[o + Math.min(W - 1, Math.max(0, j))];
+        for (let x = 0; x < W; x++) { t[o + x] = acc / k; acc += a[o + Math.min(W - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; }
+      }
+      for (let x = 0; x < W; x++) {
+        let acc = 0;
+        for (let j = -r; j <= r; j++) acc += t[Math.min(H - 1, Math.max(0, j)) * W + x];
+        for (let y = 0; y < H; y++) { a[y * W + x] = acc / k; acc += t[Math.min(H - 1, y + r + 1) * W + x] - t[Math.max(0, y - r) * W + x]; }
+      }
+    }
+    for (let i = 0; i < n; i++) D[i * 4 + ch] = a[i];
+  }
   function displaceCanvas(buf, mapImg, d, quad, scale) {
     const W = buf.width, H = buf.height;
     let bx0 = 0, by0 = 0, bx1 = W, by1 = H;
@@ -402,6 +421,11 @@
     mx.imageSmoothingQuality = 'high';
     mx.drawImage(mapImg, bx0, by0, bx1 - bx0, by1 - by0);
     const M = mx.getImageData(0, 0, W, H).data;
+    /* the maps are made from photos, so they carry grain; a 3px Gaussian keeps
+       the bend of the case and drops the speckle that read as a grainy print */
+    const soft = Math.round((d.soften === undefined ? 3 : d.soften) * Math.max(scale, 0.25));
+    softenChannel(M, W, H, 0, soft);
+    if (d.channels !== 1) softenChannel(M, W, H, 1, soft);
     const sx = ctxOf(buf), S = sx.getImageData(0, 0, W, H), src = S.data;
     const out = new ImageData(W, H), o = out.data;
     const kh = (d.h === undefined ? 10 : d.h) / 100 * scale, kv = (d.v === undefined ? 10 : d.v) / 100 * scale;
