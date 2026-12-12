@@ -742,9 +742,10 @@
     if (!key) throw new Error('This mockup has no design slot');
     const size = T.tpl.slotSize(key);
     const c = E.makeDesignCanvas(size, slotItems(draft, key), 1, { bg: (draft.slotBg && draft.slotBg[key]) || '', adj: draft.designAdj });
-    const png = await E.toBlob(c, 'image/png');
+    const bg = (draft.slotBg && draft.slotBg[key]) || '#ffffff';
     const flat = E.mk(c.width, c.height), fx = E.ctxOf(flat);
-    fx.fillStyle = '#ffffff'; fx.fillRect(0, 0, flat.width, flat.height); fx.drawImage(c, 0, 0);
+    fx.fillStyle = bg; fx.fillRect(0, 0, flat.width, flat.height); fx.drawImage(c, 0, 0);
+    const png = await E.toBlob(flat, 'image/png');
     const jpg = await E.jpegWithDpi(await E.toBlob(flat, 'image/jpeg', settings.get().printQuality || 1), Math.round(size.res || 300));
     return { key, png, jpg, width: c.width, height: c.height, res: size.res || 300 };
   }
@@ -818,7 +819,7 @@
       res.design = {
         v: 1, sku: res.sku, mockup: { id: T.rec.id, name: T.rec.name }, slot: pf.key, size: [pf.width, pf.height], res: pf.res,
         flat: saved[0].url, print: saved[1].url, fileIds: saved.map((f) => f.id),
-        place: draft.place, bg: draft.bg || '', device: draft.device || '', at: new Date().toISOString()
+        place: draft.place, bg: draft.bg || '', caseColor: (draft.slotBg && draft.slotBg[pf.key]) || '#ffffff', device: draft.device || '', at: new Date().toISOString()
       };
       return pf.width + ' x ' + pf.height + ' px, PNG ' + (pf.png.size / 1048576).toFixed(1) + ' MB, JPG ' + (pf.jpg.size / 1048576).toFixed(1) + ' MB';
     });

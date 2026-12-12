@@ -364,7 +364,7 @@
       setTimeout(draw, 60);
       return h('div', { class: 'card stack s' },
         h('div', { class: 'row between' }, h('h2', null, 'GRL mark'),
-          h('button', { class: 'btn sm', onclick: () => save({ on: !m.on }) }, m.on ? 'On' : 'Off')),
+          h('button', { class: 'btn sm', onclick: (e) => { save({ on: !m.on }); e.currentTarget.textContent = m.on ? 'On' : 'Off'; } }, m.on ? 'On' : 'Off')),
         h('p', { class: 'sub' }, 'Printed on top of every design. New products start from this.'),
         h('div', { class: 'grid g2' },
           h('div', { class: 'stack s' },

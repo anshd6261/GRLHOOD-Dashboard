@@ -83,7 +83,7 @@
     return JSON.stringify({
       title: C.title, slot: C.slot, sel: C.sel, link: C.link, device: C.device,
       place: C.place, slotBg: C.slotBg, designAdj: C.designAdj, finalAdj: C.finalAdj,
-      layers: C.layers.map((l) => ({ id: l.id, name: l.name, on: l.on !== false, opacity: l.opacity, blend: l.blend, adj: l.adj })),
+      layers: C.layers.map((l) => ({ id: l.id, name: l.name, on: l.on !== false, opacity: l.opacity, blend: l.blend, adj: l.adj, color: l.color })),
       colors: C.colors, styles: C.styles, groups: C.groups, tags: C.tags, colorHexes: C.colorHexes,
       descriptionHtml: C.descriptionHtml, descTouched: C.descTouched,
       seoTitle: C.seoTitle, seoDescription: C.seoDescription, seoTouched: C.seoTouched,
@@ -101,7 +101,7 @@
     C.viewIds = d.viewIds ? new Set(d.viewIds) : null;
     C.layers = d.layers.map((l) => {
       const img = pool.get(l.id);
-      return img ? { id: l.id, img, name: l.name, on: l.on, opacity: l.opacity, blend: l.blend, adj: l.adj } : null;
+      return img ? { id: l.id, img, name: l.name, on: l.on, opacity: l.opacity, blend: l.blend, adj: l.adj, color: l.color } : null;
     }).filter(Boolean);
     C.rev++; C.result = null; C.plan = {};
   }
@@ -184,16 +184,20 @@
       try { taken = (await G.designs.list()).map((r) => r.title).filter(Boolean); } catch (e) { /* names are a nicety */ }
       const j = await G.api.post('/name', { image: b64.replace(/^data:[^,]+,/, ''), media: blob.type || 'image/webp', taken });
       if (j.name) C.title = j.name;
-      if (j.description) { C.descriptionHtml = '<p>' + j.description.replace(/\n+/g, '</p><p>') + '</p>'; C.descTouched = true; }
+      if (j.description) { C.descriptionHtml = '<p>' + j.description.replace(/\n+/g, '</p><p>') + '</p>' + buildDescription(S.T); C.descTouched = true; }
       if (j.seoTitle) { C.seoTitle = j.seoTitle; C.seoTouched = true; }
       if (j.seoDescription) C.seoDescription = j.seoDescription;
       const add = (list, vocab, into) => (list || []).forEach((x) => {
         const hit = (S.vocab[vocab] || []).filter((v) => v.toLowerCase() === String(x).toLowerCase())[0];
-        const val = hit || x;
+        const val = hit || String(x).trim();
+        if (!val) return;
+        if (!hit) fresh[vocab].push(val);
         if (into.indexOf(val) < 0) into.push(val);
       });
+      const fresh = { styles: [], colors: [] };
       add(j.styles, 'styles', C.styles);
       add(j.colors, 'colors', C.colors);
+      for (const k of ['styles', 'colors']) if (fresh[k].length) await saveVocab(k, S.vocab[k].concat(fresh[k]));
       C.handle = autoHandle(); C.handleTouched = false;
       toast('Named "' + (j.name || C.title) + '"', 'ok');
       UI.render();
@@ -214,7 +218,7 @@
     if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); }
     if (!C.descTouched) C.descriptionHtml = buildDescription(S.T);
     const id = C.savedId || ('d' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-    for (const L of C.layers) if (!(await G.designs.art.has(id, L.id))) await G.designs.art.put(id, L.id, await pngOf(L.img));
+    for (const L of C.layers) if (isMark(L) || !(await G.designs.art.has(id, L.id))) await G.designs.art.put(id, L.id, await pngOf(L.img));
     let thumb = null; try { thumb = await thumbOf(); } catch (e) { /* a thumbnail is a nicety */ }
     const prev = await G.designs.get(id);
     await G.designs.put({
@@ -394,6 +398,7 @@
     if (!m.on) { if (has) C.layers = C.layers.filter((L) => !isMark(L)); return; }
     let img;
     try { img = G.tintMark(await G.markImage(), m.color); } catch (e) { return; }
+    pool.set(MARK_ID, img);
     if (has) { has.img = img; has.color = m.color; }
     else C.layers.push({ id: MARK_ID, img, name: 'GRL mark', on: true, opacity: m.opacity, blend: m.blend, adj: defAdj(), color: m.color });
     /* always last, so nothing is ever drawn over it */
@@ -402,7 +407,7 @@
   }
   function retintMark(hex) {
     const L = C.layers.filter(isMark)[0]; if (!L) return;
-    G.markImage().then((raw) => { L.img = G.tintMark(raw, hex); L.color = hex; C.rev++; C.result = null; UI.render(); });
+    G.markImage().then((raw) => { L.img = G.tintMark(raw, hex); L.color = hex; pool.set(MARK_ID, L.img); C.rev++; C.result = null; UI.render(); });
   }
   /* copies the active slot's placements to the other slots, scaled to their size */
   function linkSlots(T) {
@@ -507,9 +512,10 @@
         field('Product name', h('div', { class: 'stack xs' },
           h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; if (nextBtn) nextBtn.disabled = !ready(); } }),
           h('button', {
-            class: 'btn sm ghost wide', disabled: !liveLayers().length,
+            class: 'btn sm ghost wide', disabled: !liveLayers().length || !!(S.online && S.status && S.status.ai === false),
+            title: S.online && S.status && S.status.ai === false ? 'Add ANTHROPIC_API_KEY on the server to turn this on' : '',
             onclick: (e) => nameWithClaude(e.currentTarget)
-          }, 'Name it with Claude'))),
+          }, S.online && S.status && S.status.ai === false ? 'Claude naming is off' : 'Name it with Claude'))),
         S.templates.length > 1
           ? field('Mockup', UI.select(S.templates.map((t) => [t.id, t.name]), T.rec.id, async (id) => { await UI.useTemplate(id, true); C.place = {}; C.viewIds = null; C.slot = ''; UI.render(); }, 'in'))
           : h('div', { class: 'kv' },
@@ -866,7 +872,23 @@
   async function saveVocab(key, list) {
     S.vocab[key] = list;
     if (!S.online) return;
-    try { await G.api.put('/state/' + key, { value: list }); } catch (e) { toast('Could not save the list: ' + e.message, 'bad'); }
+    try { await G.api.put('/state/' + key, { value: list }); } catch (e) { toast('Could not save the list: ' + e.message, 'bad'); return; }
+    S.cloud = S.cloud || {};
+    if (key === 'colors') {
+      const sw = Object.assign({}, S.cloud.swatches || {});
+      const mixHex = (a, b, t) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.substr(i, 2), 16) * (1 - t) + parseInt(b.substr(i, 2), 16) * t).toString(16).padStart(2, '0')).join('');
+      let n = 0;
+      list.forEach((c) => { if (!sw[c]) { const hx = C.colorHexes[c] || '#c9c4c7'; sw[c] = [mixHex(hx, '#ffffff', 0.55), hx, mixHex(hx, '#000000', 0.45)].join(','); n++; } });
+      if (n) { try { await G.api.put('/state/swatches', { value: sw }); S.cloud.swatches = sw; } catch (e) { toast('Swatch not saved: ' + e.message, 'bad'); } }
+    }
+    if (key === 'groups') {
+      const links = Object.assign({}, S.cloud.links || {});
+      for (const g of list.filter((n) => !links[n])) {
+        try { const r = await G.api.post('/collection', { group: g }); links[g] = r.handle; toast('“' + g + '” now has its page', 'ok'); }
+        catch (e) { toast('“' + g + '”: ' + e.message, 'bad'); }
+      }
+      S.cloud.links = links;
+    }
   }
   /* a chip set that can also add a new value to the shop-wide list */
   function tagField(key, selected, onChange) {
@@ -890,8 +912,8 @@
       const save = async () => {
         const v = name.value.trim();
         if (!v) return toast('Give it a name', 'bad');
-        if (S.vocab[key].indexOf(v) < 0) await saveVocab(key, S.vocab[key].concat([v]));
         if (key === 'colors') C.colorHexes[v] = hex.value;
+        if (S.vocab[key].indexOf(v) < 0) await saveVocab(key, S.vocab[key].concat([v]));
         if (selected.indexOf(v) < 0) selected.push(v);
         onChange && onChange(); draw(); close();
       };
