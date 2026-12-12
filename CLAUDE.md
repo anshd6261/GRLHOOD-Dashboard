@@ -171,6 +171,14 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - No colour accents on utility controls: grey glass with white or dark icons.
 - Glass-morph style, the model-selector menu font everywhere in new UI, product card names in ALL CAPS, tag reads "NEW" and sits left of the product name.
 
+### Speed rules (storefront)
+- **Shopflo is the checkout, but its script is not in the page load.** `layout/theme.liquid` holds a small loader (`window.GRLFlo`): the bundle is injected when someone heads to checkout (a tap on the product form, a cart link, the cart drawer, the Checkout / Buy now button; on `/cart`, the first tap or key). `GC.checkout()` in `sections/custom-grl-cart-drawer.liquid` waits for it (8 s, then falls back to `/checkout`). Never put `shopflo.bundle.js` back in `<head>`.
+- **Home hero** (`sections/grlhood-hero-v2.liquid`): phones are not handed the desktop picture (`<picture>` with a 990px media source), the video's first frame is preloaded at full size as its poster, and the video file starts only after that frame is on screen. Only the video that is visible plays.
+- **Product page**: `snippets/grl-lcp-media.liquid` picks the photo that shows first (17 Pro / 18 Pro model image for the selected colour when the case is Double Armoured, else the first photo). The gallery loads that one eagerly and every other slide lazily; the layout preloads it in `<head>`. Keep its rule in step with `rebuildVisible()` in `grl-media-gallery`.
+- **No per-frame loops and no layout reads inside card loops.** The variant-picker hide script in `templates/product.json` runs on DOM changes (MutationObserver), not on every animation frame. `grl-cards-v2` caches the window width and resets only card strips that were really swiped (`track.__sc`).
+- All Products: with one page of products the post-load re-render is skipped; more pages load on the first touch/scroll, not on a timer.
+- What still costs the most on a phone test, and is not theme code: Google's two tags (GA4 + Google tag, from the Google & YouTube app), Shopify's web pixel manager, and the weight of the HTML itself (about 590 KB of inline CSS/JS per page).
+
 ### Collection pages
 - Case types offered: Tough, Snap, Gloss, Clear. **"Tough MagSafe" is not shown in any case-type switcher.**
 - Collections are single-select. No collection pills row in the toolbar.
