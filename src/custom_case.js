@@ -188,6 +188,11 @@ function mountCustomCase(app) {
     const ccRender = require('./cc_render');
     const rhits = new Map();
     r.get('/views', (req, res) => { res.set('Cache-Control', 'public, max-age=600'); res.json({ ok: true, views: ccRender.VIEWS }); });
+    r.get('/warm', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try { res.json({ ok: true, warm: await ccRender.warm(String(req.query.k || '').split(',')) }); }
+        catch (e) { res.json({ ok: false }); }
+    });
     r.post('/render', async (req, res) => {
         const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unknown';
         const now = Date.now(), list = (rhits.get(ip) || []).filter((t) => now - t < 60000);

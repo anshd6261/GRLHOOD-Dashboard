@@ -128,4 +128,11 @@ const VIEWS = {};
 KEYS.forEach((k) => { const f = FITS[k]; VIEWS[k] = { w: f.w, h: f.h, ku: f.u[0] || 1.7, kv: f.v[1] || 1.25 }; });
 
 function newArtId() { return crypto.randomBytes(9).toString('hex'); }
-module.exports = { render, VIEWS, newArtId };
+/* unpack a few views ahead of the first picture, so the shopper never waits on a cold start */
+async function warm(keys) {
+    const ks = (keys || []).filter((k) => FITS[k]).slice(0, 6);
+    await Promise.all(ks.flatMap((k) => [viewData(k, 0, false), viewData(k, 450, false)]));
+    return ks;
+}
+
+module.exports = { render, VIEWS, newArtId, warm };
