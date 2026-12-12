@@ -34,16 +34,16 @@ const rawRGB = (buf, W, H, kernel) => sharp(buf).resize(W, H, { fit: 'fill', ker
 
 /* each view unpacked once per warm server, full size or a small card size */
 const VIEW = new Map();
-function viewData(key, w) {
+function viewData(key, w, card) {
     const f = FITS[key];
     if (!f) return null;
-    const W = w ? Math.min(w, f.w) : f.w, H = Math.round(f.h * W / f.w), id = key + '@' + W + (w ? 'c' : '');
+    const W = w ? Math.min(w, f.w) : f.w, H = Math.round(f.h * W / f.w), id = key + '@' + W + (card ? 'c' : '');
     if (VIEW.has(id)) return VIEW.get(id);
     const p = (async () => {
         const [base, gain] = await Promise.all([rawRGB(file(key, 'base.webp'), W, H), rawRGB(file(key, 'gain.webp'), W, H)]);
         const map = new Float32Array(W * H * 2);
         let DU = null, DV = null;
-        if (!w) {
+        if (!card) {
             /* the bend map, stored in 8 bits, softened back into a smooth surface */
             const uv = await rawRGB(file(key, 'uv.png'), W, H, 'linear');
             const du = (f.hi[0] - f.lo[0]) / 255, dv = (f.hi[1] - f.lo[1]) / 255;
@@ -92,8 +92,10 @@ async function render(o) {
     if (!art && o.art) art = await putArt(id, o.art);
     if (!art) { const e = new Error('need-art'); e.code = 409; throw e; }
     art.t = Date.now();
-    const card = !!o.card, w = card ? Math.max(80, Math.min(400, +o.w || 180)) : 0;
-    const V = await viewData(key, w);
+    /* cards are small and flat; a quick frame (while the finger moves) is half size with the bend */
+    const card = !!o.card, quick = !card && +o.w > 0;
+    const w = card ? Math.max(80, Math.min(400, +o.w || 180)) : quick ? Math.max(240, Math.min(900, +o.w)) : 0;
+    const V = await viewData(key, w, card);
     const zoom = Math.max(1, Math.min(3, +o.zoom || 1)), cx = Math.max(0, Math.min(1, +o.cx || 0.5)), cy = Math.max(0, Math.min(1, isFinite(+o.cy) ? +o.cy : 0.5));
     const { W, H, base, gain, map, sw, sh } = V, { data: a, A, B } = art;
     /* the picture fills the print slot (cover), then zoom and position, as the print file does */
@@ -118,7 +120,7 @@ async function render(o) {
         const v0 = base[j] + r * gain[j] / 255, v1 = base[j + 1] + g * gain[j + 1] / 255, v2 = base[j + 2] + b * gain[j + 2] / 255;
         out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
     }
-    return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : 84, effort: 2 }).toBuffer();
+    return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : quick ? 70 : 84, effort: quick ? 0 : 2 }).toBuffer();
 }
 
 /* what the page needs to move the picture with a finger: sizes and pan scale only */

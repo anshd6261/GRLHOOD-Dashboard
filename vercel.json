@@ -13,7 +13,9 @@
             "use": "@vercel/node",
             "config": {
                 "maxDuration": 60,
-                "includeFiles": ["src/cc_assets/**"]
+                "includeFiles": [
+                    "src/cc_assets/**"
+                ]
             }
         }
     ],
@@ -46,5 +48,8 @@
     ],
     "env": {
         "NODE_ENV": "production"
-    }
+    },
+    "regions": [
+        "bom1"
+    ]
 }

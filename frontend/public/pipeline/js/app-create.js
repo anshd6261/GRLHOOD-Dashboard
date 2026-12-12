@@ -405,6 +405,15 @@
     const i = C.layers.findIndex(isMark);
     if (i >= 0 && i !== C.layers.length - 1) C.layers.push(C.layers.splice(i, 1)[0]);
   }
+  async function addMark() {
+    const m = G.settings.get().mark;
+    if (C.layers.some(isMark)) return;
+    let img;
+    try { img = G.tintMark(await G.markImage(), m.color); } catch (e) { return; }
+    pool.set(MARK_ID, img);
+    C.layers.push({ id: MARK_ID, img, name: 'GRL mark', on: true, opacity: m.opacity, blend: m.blend, adj: defAdj(), color: m.color });
+    C.rev++; C.result = null; UI.render();
+  }
   function retintMark(hex) {
     const L = C.layers.filter(isMark)[0]; if (!L) return;
     G.markImage().then((raw) => { L.img = G.tintMark(raw, hex); L.color = hex; pool.set(MARK_ID, L.img); C.rev++; C.result = null; UI.render(); });
@@ -730,19 +739,48 @@
         h('button', { class: 'btn sm', onclick: () => { P().flipX = !P().flipX; changed(); } }, 'Flip'),
         h('button', { class: 'btn sm', onclick: () => { P().dx = 0; P().dy = 0; changed(); } }, 'Centre'),
         h('button', { class: 'btn sm ghost', onclick: () => { C.place[C.slot][C.sel] = defPlace(); changed(); } }, 'Reset')),
-      isMark(sel()) ? field('Mark colour', h('div', { class: 'row wrap' },
-        h('input', { type: 'color', value: (sel() || {}).color || '#ffffff', oninput: (e) => retintMark(e.target.value) }),
-        ...['#ffffff', '#111111', '#f3c6d5', '#c9a6b6'].map((hex) => h('button', {
-          class: 'sw' + ((sel() || {}).color === hex ? ' on' : ''), style: 'background:' + hex,
-          title: hex, onclick: () => retintMark(hex)
-        })),
-        h('button', { class: 'btn sm ghost', onclick: () => { const L = sel(); if (L) { L.on = L.on === false; C.rev++; C.result = null; UI.render(); } } }, (sel() || {}).on === false ? 'Show mark' : 'Hide mark'))) : null,
       field('Case colour', h('div', { class: 'row wrap' }, bgIn,
         ...['#ffffff', '#111111', '#f3c6d5', '#c9a6b6', '#b8c4bb', '#e8ddd1'].map((hex) => h('button', {
           class: 'sw' + ((C.slotBg[C.slot] || '') === hex ? ' on' : ''), style: 'background:' + hex,
           title: hex, onclick: () => { C.slotBg[C.slot] = hex; changed(); }
         })),
         h('button', { class: 'btn sm ghost', onclick: () => { C.slotBg[C.slot] = ''; changed(); } }, 'Clear'))));
+
+    /* the GRL mark: always in reach, whichever layer is selected */
+    const markCard = (() => {
+      const L = C.layers.filter(isMark)[0];
+      if (!L) return h('div', { class: 'card flat row between' }, h('span', { class: 'lab' }, 'GRL mark'),
+        h('button', { class: 'btn sm', onclick: () => addMark() }, 'Add mark'));
+      const mp = () => placeOf(C.slot, MARK_ID);
+      const half = Math.round(Math.max(size.w, size.h) / 2);
+      const slide = (label, min, max, val, fmt, set) => {
+        const out = h('output', null, fmt(val));
+        const i = h('input', { type: 'range', min: String(min), max: String(max), step: '1', value: String(val),
+          oninput: (e) => { set(+e.target.value); out.textContent = fmt(+e.target.value); changed(); } });
+        return h('div', { class: 'slider' }, h('label', null, label), i, out);
+      };
+      const pct = (v) => v + '%', px = (v) => (v > 0 ? '+' : '') + v;
+      const on = L.on !== false;
+      const tog = h('button', { class: 'tog' + (on ? ' on' : ''), title: on ? 'Hide the mark' : 'Show the mark',
+        onclick: () => { L.on = !on; C.rev++; C.result = null; UI.render(); } });
+      return h('div', { class: 'card flat stack s' },
+        h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'GRL mark'), tog),
+        on ? h('div', { class: 'stack s' },
+          h('div', { class: 'row wrap' },
+            h('input', { type: 'color', value: L.color || '#ffffff', oninput: (e) => retintMark(e.target.value) }),
+            ...['#ffffff', '#111111', '#f3c6d5', '#c9a6b6'].map((hex) => h('button', {
+              class: 'sw' + (L.color === hex ? ' on' : ''), style: 'background:' + hex, title: hex, onclick: () => retintMark(hex)
+            }))),
+          field('Blend', UI.select(Object.keys(E.BLEND).map((b) => [b, b[0].toUpperCase() + b.slice(1).replace(/-/g, ' ')]), L.blend || 'normal', (b) => { L.blend = b; changed(); }, 'in sm')),
+          slide('Opacity', 0, 100, Math.round((L.opacity == null ? 1 : L.opacity) * 100), pct, (v) => { L.opacity = v / 100; }),
+          slide('Size', 5, 300, Math.round(mp().scale * 100), pct, (v) => { mp().scale = v / 100; }),
+          slide('Left / right', -half, half, Math.round(mp().dx || 0), px, (v) => { mp().dx = v; }),
+          slide('Up / down', -half, half, Math.round(mp().dy || 0), px, (v) => { mp().dy = v; }),
+          h('div', { class: 'row wrap' },
+            h('button', { class: 'btn sm', onclick: () => { mp().dx = 0; mp().dy = 0; changed(); UI.render(); } }, 'Centre'),
+            h('button', { class: 'btn sm' + (C.sel === MARK_ID ? ' on' : ''), onclick: () => { C.sel = MARK_ID; UI.render(); } }, 'Move on the case'),
+            h('button', { class: 'btn sm ghost', onclick: () => { C.place[C.slot][MARK_ID] = G.markPlace(size, L.img, G.settings.get().mark); changed(); UI.render(); } }, 'Reset'))) : null);
+    })();
 
     let tab = designTab;
     const panelBody = h('div');
@@ -765,6 +803,7 @@
           (() => { const t = h('button', { class: 'tog' + (C.link ? ' on' : ''), onclick: () => { C.link = !C.link; t.classList.toggle('on', C.link); if (C.link) changed(); } }); return t; })(), 'Same on both')) : null,
       h('div', { class: 'card flat stack s' }, h('span', { class: 'lab' }, 'Layers'), layerRows,
         UI.dropZone('Add image', h('span', null, 'drop, click or paste'), addArt, { accept: 'image/*', multiple: true, small: true, paste: true })),
+      markCard,
       h('div', { class: 'card flat stack s' }, panelTabs, panelBody),
       h('button', { class: 'btn pri wide', onclick: () => go(2) }, 'Choose the views'));
 
