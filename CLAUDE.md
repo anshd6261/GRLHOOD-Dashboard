@@ -144,7 +144,14 @@ A website that manages GRLHOOD products without Photoshop being open. Photoshop 
 - **Engine rules taken from Photoshop**: angled views use the smart object's mesh warp; the Displace filter stretches its map over the whole canvas (R = horizontal, G = vertical) and displaced layers are always rebuilt from the smart-object contents; the LIGHTING group (Light, Hue/Saturation, Grain) is on only in the model mockups.
 - **Which phones use which mockup**: iPhone 13 Pro, 14 Pro, 15 Pro and 16 Pro use the main mockup (the gallery views every product already has), so they have no model view. Model views exist for 16/17, 17 Pro/18 Pro, Duo (2 views), 16/17e, 11/12, 11/12 Pro, 14/15 Plus, 13/14/15 and Air; only the first three publish by default because the theme does not know the others yet.
 - **One-time job** on the Products tab ("redo the 17 Pro / 18 Pro and Duo images"): re-renders those images and swaps them in place with `fileUpdate` (same media id, position, alt, file name). Print files come from Dropbox by SKU or from dropped files. Remove the block marked `one-time job` in `js/app-store.js` once it has run.
-- Not built: multi-colour builds in one go, storefront support for the new phone image groups.
+- Not built: multi-colour builds in one go.
+- **Model image groups on the storefront**: all ten groups (`16-17`, `17p-18p`, `duo`, `16-17e`, `air`, `14-15-plus`, `13-14-15`, `11-12-pro`, `11-12`) are known to the product gallery (`snippets/grl-media-gallery.liquid`), the collection cards (`snippets/grl-card.liquid` + `grl-cards-v2.liquid`, `modelKeyOf`) and the Tough Case button (`snippets/grlhood-model-selector.liquid`, `modelAddonKeyOf`). With no phone picked everything shows the iPhone 17 Pro images; only Tough (Double Armoured) swaps to model images.
+
+## Custom GRL® Case (product `custom-grl-case`, section `sections/grl-custom-drop.liquid`)
+- The live preview is drawn on the server, so no mockup layers reach the browser: `src/cc_render.js` with the baked views in `src/cc_assets/` (25 view keys × base/gain/uv + `fits.json`), routes `GET /api/custom/views`, `GET /api/custom/warm?k=…`, `POST /api/custom/render` in `src/custom_case.js`. The page sends the picture once (an id; a 409 means "send it again"), then only position/zoom. While a finger moves it asks for 450 px frames (`w:450`), then a full 900 px frame; variant cards use `card:1, w:180`.
+- Functions run in Vercel region `bom1` (Mumbai), next to the shoppers (`vercel.json` `regions`).
+- The theme no longer holds `grl-cc-*` assets; a backup is in `src/cc_assets/`.
+- Product cards have a tap backup in `grl-cards-v2.liquid`: a short still tap opens the product if the browser dropped the click.
 
 ## GRLHOOD Storefront (grlhood.in Shopify theme) — standing rules from the owner
 These apply to every storefront/theme task. They were given as "remember this from now on".
