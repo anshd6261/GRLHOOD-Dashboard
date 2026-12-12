@@ -15,6 +15,23 @@ const NS = 'grl_pipeline';
 const passcode = () => (process.env.PIPELINE_KEY || process.env.FACTORY_CLOUD_TOKEN || 'grlhood').trim();
 const onDefaultPasscode = () => !process.env.PIPELINE_KEY && !process.env.FACTORY_CLOUD_TOKEN;
 const aiReady = () => !!process.env.ANTHROPIC_API_KEY;
+const Anthropic = require('@anthropic-ai/sdk');
+let _claude = null;
+const claude = () => (_claude = _claude || new Anthropic());
+/* what Claude hands back when it names a design */
+const NAME_SCHEMA = {
+    type: 'object',
+    properties: {
+        name: { type: 'string' },
+        description: { type: 'string' },
+        seoTitle: { type: 'string' },
+        seoDescription: { type: 'string' },
+        styles: { type: 'array', items: { type: 'string' } },
+        colors: { type: 'array', items: { type: 'string' } }
+    },
+    required: ['name', 'description', 'seoTitle', 'seoDescription', 'styles', 'colors'],
+    additionalProperties: false
+};
 const dropboxReady = () => !!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET);
 const gid = (id) => String(id).split('/').pop();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -222,8 +239,7 @@ function mountPipeline(app) {
         const taken = (Array.isArray(b.taken) ? b.taken : []).slice(0, 120).join(', ');
         const prompt = [
             'You name phone cases for GRLHOOD, an Indian brand in the same register as BURGA.',
-            'Look at the case in the image and answer with JSON only, no prose, no code fence:',
-            '{"name":"","description":"","seoTitle":"","seoDescription":"","styles":[],"colors":[]}',
+            'Look at the case in the image and fill in these fields:',
             '',
             'name: ONE word, uppercase, 3-12 letters. It is the product name.',
             '  The register is perfume and fashion, never a literal description of the print.',
@@ -239,20 +255,30 @@ function mountPipeline(app) {
             'styles: 1-3 short lowercase words for the look (e.g. floral, abstract, y2k, minimal, gothic).',
             'colors: 1-3 plain colour words that dominate the artwork.'
         ].filter(Boolean).join('\n');
-        const { data: out } = await axios.post('https://api.anthropic.com/v1/messages', {
-            model: 'claude-sonnet-5-5',
-            max_tokens: 700,
-            messages: [{ role: 'user', content: [
-                { type: 'image', source: { type: 'base64', media_type: media, data } },
-                { type: 'text', text: prompt }
-            ] }]
-        }, {
-            headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-            timeout: 60000
-        });
+        let out;
+        try {
+            out = await claude().beta.messages.create({
+                model: 'claude-opus-5-5',
+                max_tokens: 16000,
+                betas: ['server-side-fallback-2026-07-01'],
+                fallbacks: 'default',
+                output_config: { effort: 'low', format: { type: 'json_schema', schema: NAME_SCHEMA } },
+                messages: [{ role: 'user', content: [
+                    { type: 'image', source: { type: 'base64', media_type: media, data } },
+                    { type: 'text', text: prompt }
+                ] }]
+            }, { timeout: 90000 });
+        } catch (e) {
+            if (e instanceof Anthropic.AuthenticationError) throw new Error('The Anthropic API key on the server was refused');
+            if (e instanceof Anthropic.RateLimitError) throw new Error('Claude is busy right now. Try again in a minute');
+            if (e instanceof Anthropic.APIError) throw new Error('Claude could not name this design (' + (e.status || 'error') + ')');
+            throw e;
+        }
+        if (out.stop_reason === 'refusal') throw new Error('Claude declined to name this design. Name it by hand');
+        if (out.stop_reason === 'max_tokens') throw new Error('Claude ran out of room. Try again');
         const text = (out.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
         let j;
-        try { j = JSON.parse(text.replace(/^[^{]*/, '').replace(/[^}]*$/, '')); }
+        try { j = JSON.parse(text); }
         catch (e) { throw new Error('Claude did not answer in JSON'); }
         const word = String(j.name || '').toUpperCase().replace(/[^A-Z\u00C0-\u024F ]/g, '').trim().split(/\s+/)[0] || '';
         return {

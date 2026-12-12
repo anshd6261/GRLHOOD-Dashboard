@@ -845,7 +845,7 @@
       for (const f of files) {
         const r = await fetch('https://content.dropboxapi.com/2/files/upload', {
           method: 'POST',
-          headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: folder + '/' + f.name, mode: 'overwrite', mute: true }) },
+          headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: folder + '/' + f.name, mode: 'overwrite', mute: true }).replace(/[\u007f-\uffff]/g, (c) => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4)) },
           body: f.blob
         });
         if (!r.ok) throw new Error('Dropbox answered ' + r.status + ' for ' + f.name);

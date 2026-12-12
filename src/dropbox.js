@@ -38,12 +38,13 @@ const uploadFile = async (token, filePath, contents) => {
             headers: {
                 'Authorization': `Bearer ${token}`,
                 'Content-Type': 'application/octet-stream',
+                /* the header must be ASCII: names like "GRL® Case" go as \u escapes */
                 'Dropbox-API-Arg': JSON.stringify({
                     path: filePath,
                     mode: 'overwrite',
                     autorename: false,
                     mute: false
-                })
+                }).replace(/[\u007f-\uffff]/g, (c) => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4))
             },
             maxContentLength: Infinity,
             maxBodyLength: Infinity
