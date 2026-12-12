@@ -519,26 +519,38 @@
 
     const img = x.getImageData(0, 0, w, hh), d = img.data;
 
-    /* one lookup table per channel for everything that is channel-independent */
-    const ex = Math.pow(2, (+a.exposure || 0) * 1.1), ct = +a.contrast || 0;
+    /* One lookup table per channel, built the way Photoshop / Lightroom behave:
+       exposure works in linear light; contrast, highlights and shadows bend the tones
+       between black and white but leave pure black and pure white where they are;
+       whites and blacks move the end points themselves; fade lifts the blacks only;
+       temperature and tint are white balance (channel gains in linear light). */
+    const lin = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    const enc = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+    const cl01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    const ex = Math.pow(2, (+a.exposure || 0) * 2), ct = +a.contrast || 0;
     const hi = +a.highlights || 0, sh = +a.shadows || 0, wh = +a.whites || 0, bk = +a.blacks || 0;
     const fd = (+a.fade || 0) * 0.22, iv = Math.min(1, Math.max(0, +a.invert || 0));
-    const tp = (+a.temp || 0) * 0.10, tn = (+a.tint || 0) * 0.10;
-    const off = [tp + tn * 0.5, -tn, -tp + tn * 0.5];
+    const tp = +a.temp || 0, tn = +a.tint || 0;
+    const gain = [1 + 0.14 * tp + 0.05 * tn, 1 - 0.10 * tn, 1 - 0.14 * tp + 0.05 * tn];
     const lut = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
     for (let i = 0; i < 256; i++) {
       let v = i / 255;
-      v *= ex;
-      if (sh) v += sh * 0.42 * Math.pow(1 - Math.min(1, v), 3);
-      if (hi) v += hi * 0.42 * Math.pow(Math.min(1, v), 3);
-      if (bk) v += bk * 0.30 * Math.pow(1 - Math.min(1, v), 6);
-      if (wh) v += wh * 0.30 * Math.pow(Math.min(1, v), 6);
-      if (ct) v = (v - 0.5) * (1 + ct) + 0.5;
-      if (fd) v = v * (1 - fd) + fd;
+      if (ex !== 1) v = enc(cl01(lin(v) * ex));
+      /* shadows peak at the dark quarter, highlights at the light quarter; both are 0 at the ends */
+      { const u = cl01(v);
+        if (sh) v += sh * (sh > 0 ? 0.26 : 0.15) * 90 * u * u * Math.pow(1 - u, 6);
+        if (hi) v += hi * (hi < 0 ? 0.26 : 0.15) * 90 * Math.pow(u, 6) * (1 - u) * (1 - u); }
+      if (bk) v += bk * 0.22 * Math.pow(1 - cl01(v), 4);
+      if (wh) v += wh * 0.22 * Math.pow(cl01(v), 4);
+      v = cl01(v);
+      /* contrast: towards (or away from) an S-curve through mid-grey; black and white stay put */
+      if (ct) v = v + (ct > 0 ? ct : ct * 0.8) * (v * v * (3 - 2 * v) - v);
+      if (fd) v = fd + v * (1 - fd);
       if (iv) v = v * (1 - iv) + (1 - v) * iv;
       for (let ch = 0; ch < 3; ch++) {
-        let o = v + off[ch];
-        lut[ch][i] = o < 0 ? 0 : o > 1 ? 255 : o * 255;
+        let o = v;
+        if (tp || tn) o = enc(cl01(lin(o) * gain[ch]));
+        lut[ch][i] = cl01(o) * 255;
       }
     }
     const lr = lut[0], lg = lut[1], lb = lut[2];
