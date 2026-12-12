@@ -33,7 +33,13 @@
   };
 
   const liveLayers = () => C.layers.filter((l) => l.on !== false);
-  const draft = () => ({
+  /* every print slot gets the mark's own spot; a slot never opened (the Glass case's) would
+     otherwise draw the mark stretched over the whole case */
+  const ensureMarkPlaces = () => {
+    if (!S.T || !C.layers.some(isMark)) return;
+    G.renderSlotKeys(S.T.rig).forEach((k) => { const pk = G.placeKey(S.T.rig, k); if (!C.place[pk] || !C.place[pk][MARK_ID]) placeOf(pk, MARK_ID); });
+  };
+  const draft = () => (ensureMarkPlaces(), {
     title: C.title.trim(), layers: C.layers, place: C.place, slotBg: C.slotBg,
     designAdj: C.designAdj, finalAdj: C.finalAdj, bg: C.bg, device: C.device,
     colors: C.colors, styles: C.styles, groups: C.groups, tags: C.tags, colorHexes: pickedHexes(),
