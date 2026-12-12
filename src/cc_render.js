@@ -74,7 +74,7 @@ function viewData(key, w, card) {
 /* the shopper's picture, kept a short while so a drag only sends numbers */
 const ART = new Map();
 const ART_MAX = 60;
-async function putArt(id, b64) {
+async function putArt(id, b64, once) {
     const buf = Buffer.from(String(b64).replace(/^data:[^,]+,/, ''), 'base64');
     if (!buf.length || buf.length > 3 * 1024 * 1024) throw new Error('The picture is too large');
     const img = sharp(buf).rotate();
@@ -83,6 +83,7 @@ async function putArt(id, b64) {
     const k = Math.min(1, 1200 / Math.max(meta.width, meta.height));
     const A = Math.max(1, Math.round(meta.width * k)), B = Math.max(1, Math.round(meta.height * k));
     const data = await img.resize(A, B, { fit: 'fill' }).flatten({ background: '#ffffff' }).removeAlpha().raw().toBuffer();
+    if (once) return { data, A, B, t: Date.now() };
     ART.set(id, { data, A, B, t: Date.now() });
     if (ART.size > ART_MAX) { const old = [...ART.entries()].sort((a, b) => a[1].t - b[1].t)[0]; ART.delete(old[0]); }
     return ART.get(id);
@@ -93,7 +94,8 @@ async function render(o) {
     if (!FITS[key]) throw new Error('Unknown view');
     const id = String(o.id || '').slice(0, 64);
     if (!/^[a-z0-9_-]{6,64}$/i.test(id)) throw new Error('Bad picture id');
-    let art = ART.get(id);
+    /* the Case Creator sends a new picture with every change: draw it, do not keep it */
+    let art = o.tmp && o.art ? await putArt(id, o.art, true) : ART.get(id);
     if (!art && o.art) art = await putArt(id, o.art);
     if (!art) { const e = new Error('need-art'); e.code = 409; throw e; }
     art.t = Date.now();
@@ -129,8 +131,20 @@ async function render(o) {
 }
 
 /* what the page needs to move the picture with a finger: sizes and pan scale only */
+/* plus where the print slot sits in the picture (six numbers) and the case's outline box, so
+   the Case Creator can lay its editing handles over the case. No picture data. */
+const BBOX = JSON.parse(fs.readFileSync(path.join(DIR, 'bbox.json'), 'utf8'));
 const VIEWS = {};
-KEYS.forEach((k) => { const f = FITS[k]; VIEWS[k] = { w: f.w, h: f.h, ku: f.u[0] || 1.7, kv: f.v[1] || 1.25 }; });
+KEYS.forEach((k) => {
+    const f = FITS[k], nx = k[0] === '9' ? (MODEL_NUDGE[k] || 0) : 0, r = (n) => +n.toFixed(5);
+    VIEWS[k] = {
+        w: f.w, h: f.h, ku: f.u[0] || 1.7, kv: f.v[1] || 1.25,
+        u: [r(f.u[0]), r(f.u[1]), r(f.u[2] - f.u[0] * nx)], v: [r(f.v[0]), r(f.v[1]), r(f.v[2] - f.v[0] * nx)],
+        bb: BBOX[k] || [0, 0, 1, 1]
+    };
+});
+/* the case's outline, small and soft: lets the Creator keep a moving sticker inside the case */
+function mask(key) { return FITS[String(key)] ? file(String(key), 'mask.webp') : null; }
 
 function newArtId() { return crypto.randomBytes(9).toString('hex'); }
 /* unpack a few views ahead of the first picture, so the shopper never waits on a cold start */
@@ -140,4 +154,4 @@ async function warm(keys) {
     return ks;
 }
 
-module.exports = { render, VIEWS, newArtId, warm };
+module.exports = { render, VIEWS, newArtId, warm, mask };
