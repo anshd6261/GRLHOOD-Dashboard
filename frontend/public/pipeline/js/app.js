@@ -130,6 +130,56 @@
     if (!entries.length) [...(dt.files || [])].forEach((f) => out.set(f.name, f));
     return out;
   }
+  /* what is on the clipboard, as files: an image copied from a page or an app,
+     a copied image link, a copied data: URI, or copied HTML holding an <img>. */
+  async function readPaste(dt) {
+    const out = new Map();
+    if (!dt) return out;
+    let n = 0;
+    [...(dt.files || [])].forEach((f) => { if (/^image\//.test(f.type)) out.set(f.name || ('pasted-' + (++n) + '.png'), f); });
+    if (!out.size) {
+      for (const it of [...(dt.items || [])]) {
+        if (it.kind !== 'file' || !/^image\//.test(it.type)) continue;
+        const f = it.getAsFile();
+        if (f) out.set(f.name || ('pasted-' + (++n) + '.' + (it.type.split('/')[1] || 'png')), f);
+      }
+    }
+    if (out.size) return out;
+
+    /* nothing but text on the clipboard — look for a link to an image */
+    const text = (dt.getData ? (dt.getData('text/plain') || '') : '').trim();
+    const html = dt.getData ? (dt.getData('text/html') || '') : '';
+    let url = '';
+    if (/^data:image\//i.test(text)) url = text;
+    else if (/^https?:\/\//i.test(text) && !/\s/.test(text)) url = text;
+    else if (html) {
+      const m = html.match(/<img[^>]+src\s*=\s*["']([^"']+)["']/i);
+      if (m) url = m[1].replace(/&amp;/g, '&');
+    }
+    if (!url) return out;
+
+    if (/^data:image\//i.test(url)) {
+      const r = await fetch(url);
+      const b = await r.blob();
+      out.set('pasted.' + ((b.type.split('/')[1] || 'png').split('+')[0]), new File([b], 'pasted.' + ((b.type.split('/')[1] || 'png').split('+')[0]), { type: b.type }));
+      return out;
+    }
+    /* try the browser first — it works for sites that allow it — then the server */
+    try {
+      const r = await fetch(url, { mode: 'cors' });
+      if (r.ok) {
+        const b = await r.blob();
+        if (/^image\//.test(b.type)) {
+          const name = (decodeURIComponent(url.split('?')[0].split('/').pop()) || 'pasted.png');
+          out.set(name, new File([b], name, { type: b.type }));
+          return out;
+        }
+      }
+    } catch (e) { /* cross-origin, as most sites are — the server fetches it instead */ }
+    const f = await G.api.imageFromUrl(url);
+    out.set(f.name, f);
+    return out;
+  }
   function fromInput(fileList) {
     const out = new Map();
     [...fileList].forEach((f) => out.set(f.webkitRelativePath || f.name, f));
@@ -385,5 +435,5 @@
     render();
   };
 
-  Object.assign(UI, { h, $, add, icon, toast, paint, field, seg, chipSet, modal, download, readDrop, fromInput, rootAtManifest, ago, go, render, page, connect, refreshTemplates, useTemplate, saveRig });
+  Object.assign(UI, { h, $, add, icon, toast, paint, field, seg, chipSet, modal, download, readDrop, readPaste, fromInput, rootAtManifest, ago, go, render, page, connect, refreshTemplates, useTemplate, saveRig });
 })();

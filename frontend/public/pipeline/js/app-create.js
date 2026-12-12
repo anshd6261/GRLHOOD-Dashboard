@@ -384,7 +384,7 @@
     }));
     const left = h('div', { class: 'stack' },
       C.layers.length ? list : null,
-      UI.dropZone(C.layers.length ? 'Add another image' : 'Drop the artwork', h('span', null, 'PNG, JPG or WebP · several at once is fine'), addArt, { accept: 'image/*', multiple: true }));
+      UI.dropZone(C.layers.length ? 'Add another image' : 'Drop the artwork', h('span', null, 'PNG, JPG or WebP · drop, click, or paste with ⌘V'), addArt, { accept: 'image/*', multiple: true, paste: true }));
     const right = h('aside', { class: 'rail' },
       h('div', { class: 'stack m' },
         field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; if (nextBtn) nextBtn.disabled = !ready(); } })),
@@ -623,7 +623,7 @@
         h('label', { class: 'row small', style: { gap: '8px', cursor: 'pointer' } },
           (() => { const t = h('button', { class: 'tog' + (C.link ? ' on' : ''), onclick: () => { C.link = !C.link; t.classList.toggle('on', C.link); if (C.link) changed(); } }); return t; })(), 'Same on both')) : null,
       h('div', { class: 'card flat stack s' }, h('span', { class: 'lab' }, 'Layers'), layerRows,
-        UI.dropZone('Add image', h('span', null, 'drop or click'), addArt, { accept: 'image/*', multiple: true, small: true })),
+        UI.dropZone('Add image', h('span', null, 'drop, click or paste'), addArt, { accept: 'image/*', multiple: true, small: true, paste: true })),
       h('div', { class: 'card flat stack s' }, panelTabs, panelBody),
       h('button', { class: 'btn pri wide', onclick: () => go(2) }, 'Choose the views'));
 

@@ -219,6 +219,46 @@ function mountPipeline(app) {
 
     r.get('/models/catalog', h(async () => ({ catalog: await themeCatalog() })));
 
+    /* ---- fetch an image the user pasted as a link.
+       The browser cannot read most other sites' images itself (CORS), so the
+       server fetches it. Only public http(s) image URLs; nothing on this
+       machine or on a private network, so a pasted link cannot be used to
+       reach anything behind the server. */
+    const PRIVATE_IP = /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+    r.post('/image', h(async (req) => {
+        let u;
+        try { u = new URL(String(req.body.url || '').trim()); }
+        catch (e) { throw new Error('That is not a link'); }
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Only http and https links');
+        const host = u.hostname.toLowerCase();
+        if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') ||
+            host === '::1' || host === '[::1]' || PRIVATE_IP.test(host)) throw new Error('That link is not public');
+
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 25000);
+        let resp;
+        try { resp = await fetch(u.href, { redirect: 'follow', signal: ctl.signal, headers: { 'user-agent': 'grlhood-pipeline', accept: 'image/*,*/*' } }); }
+        catch (e) { clearTimeout(timer); throw new Error('Could not reach that link'); }
+        clearTimeout(timer);
+        if (!resp.ok) throw new Error('That link answered ' + resp.status);
+
+        const type = String(resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (type && !/^image\//.test(type)) throw new Error('That link is not an image');
+        const len = Number(resp.headers.get('content-length') || 0);
+        const MAX = 20 * 1024 * 1024;
+        if (len > MAX) throw new Error('That image is over 20 MB');
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > MAX) throw new Error('That image is over 20 MB');
+        if (!buf.length) throw new Error('That link returned nothing');
+
+        let name = decodeURIComponent((u.pathname.split('/').pop() || '').split('?')[0]) || 'pasted';
+        if (!/\.(png|jpe?g|webp|avif|gif)$/i.test(name)) {
+            const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif', 'image/gif': 'gif' }[type] || 'png';
+            name = name.replace(/\.[^.]*$/, '') + '.' + ext;
+        }
+        return { name, type: type || 'image/png', data: buf.toString('base64') };
+    }));
+
     // ---- a collection page for a group added in the pipeline
     const slug = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     async function groupLinks() { return (await readShopFields()).links || {}; }

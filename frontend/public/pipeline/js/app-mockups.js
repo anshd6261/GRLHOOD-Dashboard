@@ -23,6 +23,7 @@
     el.value = value;
     return el;
   };
+  const pasteZones = [];
   UI.dropZone = function (title, sub, onFiles, opts) {
     const o = opts || {};
     const input = h('input', { type: 'file', class: 'hide', multiple: true, onclick: (e) => e.stopPropagation() });
@@ -36,6 +37,46 @@
       ondrop: async (e) => { e.preventDefault(); e.stopPropagation(); el.classList.remove('over'); const files = await UI.readDrop(e.dataTransfer); if (files.size) onFiles(files); }
     }, h('b', null, title), sub, input);
     if (o.small) el.classList.add('sm');
+
+    /* paste: an image copied from a web page, or a copied image link */
+    if (o.paste) {
+      let busy = false;
+      const take = async (e) => {
+        if (busy || !el.isConnected) return;
+        const t = e.target;
+        if (t && t.closest && t.closest('input, textarea, select, [contenteditable]')) return;   /* they are typing */
+        const dt = e.clipboardData;
+        if (!dt) return;
+        const hasFile = [...(dt.items || [])].some((i) => i.kind === 'file' && /^image\//.test(i.type));
+        const txt = (dt.getData ? dt.getData('text/plain') : '') || '';
+        const hasLink = /^(https?:\/\/|data:image\/)/i.test(txt.trim()) && !/\s/.test(txt.trim());
+        const hasImgHtml = /<img[^>]+src/i.test((dt.getData ? dt.getData('text/html') : '') || '');
+        if (!hasFile && !hasLink && !hasImgHtml) return;
+        e.preventDefault();
+        busy = true;
+        el.classList.add('over');
+        try {
+          const files = await UI.readPaste(dt);
+          if (files.size) onFiles(files);
+          else toast('Nothing on the clipboard that could be used as artwork', 'bad');
+        } catch (err) {
+          toast(err.message || 'That image could not be fetched', 'bad');
+        } finally { busy = false; el.classList.remove('over'); }
+      };
+      el.addEventListener('paste', take);
+      /* one listener for the whole page, so a re-render never stacks them up */
+      pasteZones.push({ el, take });
+      if (!pasteZones.bound) {
+        pasteZones.bound = true;
+        document.addEventListener('paste', (e) => {
+          for (let i = pasteZones.length - 1; i >= 0; i--) {
+            if (!pasteZones[i].el.isConnected) { pasteZones.splice(i, 1); continue; }
+          }
+          const z = pasteZones[pasteZones.length - 1];
+          if (z && !e.defaultPrevented) z.take(e);
+        });
+      }
+    }
     return el;
   };
   /* runs render jobs one per frame so a long grid never freezes the page */

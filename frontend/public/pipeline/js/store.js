@@ -144,6 +144,14 @@
       }
       return j;
     },
+    /* an image the user pasted as a link: the server fetches it, since the
+       browser is not allowed to read most other sites' images */
+    async imageFromUrl(url) {
+      const j = await this.post('/image', { url });
+      const bin = atob(j.data), buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      return new File([buf], j.name, { type: j.type });
+    },
     get(p) { return this.call('GET', p); },
     post(p, b) { return this.call('POST', p, b || {}); },
     put(p, b) { return this.call('PUT', p, b || {}); },
