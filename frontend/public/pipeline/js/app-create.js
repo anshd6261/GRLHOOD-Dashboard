@@ -545,7 +545,7 @@
     if (keys.indexOf(C.slot) < 0) C.slot = G.slotKeys(T.rig, 'primary')[0] || keys[0];
     if (!C.layers.some((l) => l.id === C.sel)) C.sel = C.layers.length ? C.layers[C.layers.length - 1].id : '';
     const views = chosenOrAll(T);
-    if (!views.some((v) => v.id === C.pv)) C.pv = views[0] ? views[0].id : '';
+    if (!views.some((v) => v.id === C.pv)) C.pv = proView(views);
     const sel = () => C.layers.filter((l) => l.id === C.sel)[0];
     const P = () => placeOf(C.slot, C.sel);
     let size = T.tpl.slotSize(C.slot);
@@ -820,6 +820,11 @@
     return h('div', { class: 'split wide-left' }, h('div', { class: 'stagewrap' }, stage, hint), right);
   }
   let designTab = 'Transform';
+  /* the preview opens on the iPhone 17 Pro mockup when the mockup has one */
+  function proView(views) {
+    const v = views.filter((x) => x.group === '17p-18p')[0] || views[0];
+    return v ? v.id : '';
+  }
   function chosenOrAll(T) {
     const all = G.sortedViews(T.rig, true);
     if (!C.viewIds) C.viewIds = new Set(all.map((v) => v.id));
@@ -881,7 +886,7 @@
   // ---------------------------------------------------------- step 3
   function finishStep(T) {
     const views = chosen(T);
-    if (!views.some((v) => v.id === C.pv)) C.pv = views[0] ? views[0].id : '';
+    if (!views.some((v) => v.id === C.pv)) C.pv = proView(views);
     const before = h('canvas', { width: 8, height: 10 }), after = h('canvas', { width: 8, height: 10 });
     let raw = null, timer = 0;
     const renderRaw = () => {
