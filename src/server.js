@@ -27,6 +27,7 @@ const analytics = require('./analytics');
 const seo = require('./seo');
 const { mountCloud } = require('./cloud_relay');
 const { mountPipeline } = require('./pipeline_api');
+const { sendToNbe } = require('./custom_case');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -439,6 +440,30 @@ app.post('/api/nbe/upload-order', async (req, res) => {
         const nbeHeaders = { 'X-Customer-Api-Key': nbeKey };
         console.log(`[NBE] Uploading ${rows.length} items to portal...`);
 
+        // A case the shopper designed has no artwork at NBE yet: send its print
+        // file as a vendor image named after the SKU, the way a published design's is.
+        const customLines = [];
+        const seenCustom = new Set();
+        for (const r of rows) {
+            if (!r || !r.customPrint || !r.sku || seenCustom.has(r.sku)) continue;
+            seenCustom.add(r.sku);
+            customLines.push(r);
+        }
+        const customSent = [];
+        for (const r of customLines) {
+            try {
+                await sendToNbe(r.sku, r.customPrint);
+                customSent.push(r.sku);
+                console.log(`[NBE] Sent the print file for ${r.sku}`);
+            } catch (e) {
+                console.error(`[NBE] Could not send the print file for ${r.sku}:`, e.message);
+                return res.status(502).json({
+                    success: false,
+                    error: `The print file for the custom case ${r.sku} could not be sent to NBE: ${e.message}`
+                });
+            }
+        }
+
         // Generate the supplier CSV (column names match NBE requirements)
         const csvContent = generateSupplierCSV(rows);
         const filename = `${getFormattedDate()} Order.csv`;
@@ -488,6 +513,7 @@ app.post('/api/nbe/upload-order', async (req, res) => {
             orderId,
             uploadId,
             items: rows.length,
+            customSkus: customSent,
             message: `NBE order ${orderId} created with ${rows.length} items`
         });
 

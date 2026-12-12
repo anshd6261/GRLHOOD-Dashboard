@@ -222,7 +222,11 @@ const processOrders = (orders, gstRate = 18, rtoMap = {}, senseRiskMap = {}) => 
             }
 
             // 3. SKU
-            const sku = item.sku || variant.sku || '';
+            // A case the shopper designed carries its own SKU and print file on the line
+            const customSku = customAttrs.find(a => a.key === '_grl_sku')?.value || '';
+            const customPrint = customAttrs.find(a => a.key === '_grl_print')?.value || '';
+            const customPreview = customAttrs.find(a => a.key === '_grl_preview')?.value || '';
+            const sku = customSku || item.sku || variant.sku || '';
 
             // 4. Preview URL
             // Sometimes in properties, sometimes construct from handle
@@ -269,7 +273,9 @@ const processOrders = (orders, gstRate = 18, rtoMap = {}, senseRiskMap = {}) => 
                     orderId: displayOrderId, // Display ID (1001)
                     orderLink,
                     productId,
-                    thumbnail,
+                    thumbnail: customPreview || thumbnail,
+                    customSku,
+                    customPrint,
                     previewUrl,
                     cogs: cogs,
                     price: price,
