@@ -1330,6 +1330,9 @@ mountCloud(app);
 // GRLHOOD Pipeline: product pipeline website (/pipeline) + its API (/api/pipeline)
 mountPipeline(app);
 
+// Custom GRL(r) Case: what the storefront designer talks to (/api/custom)
+require('./custom_case').mountCustomCase(app);
+
 // 10. Catch-All for Frontend
 app.get(/.*/, (req, res) => {
     res.sendFile(path.join(__dirname, '../frontend/dist', 'index.html'));

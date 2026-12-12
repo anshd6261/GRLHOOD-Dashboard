@@ -1,0 +1,204 @@
+/* Custom GRL(r) Case  —  /api/custom/*
+   What the storefront designer talks to.
+
+   A shopper uploads a picture, places it on the case and adds it to the bag.
+   The browser makes two images: the print file (the real one we print, at the
+   mockup's own 2000x3478 @150dpi) and a small preview of the finished case for
+   the bag and the order. This file stores both in Shopify Files, hands back a
+   fresh SKU, and later sends the print file to NBE under that SKU.
+
+   These routes are open to the public, because the shopper is not signed in to
+   anything of ours. So everything is checked here: the bytes really are an
+   image, they are not too big, and one address cannot flood us.                */
+const express = require('express');
+const axios = require('axios');
+const { graphqlRequest } = require('./shopify');
+
+const MAX_PRINT = 14 * 1024 * 1024;   /* a 2000x3478 JPEG is about 1-3 MB */
+const MAX_PREVIEW = 2 * 1024 * 1024;
+const WINDOW_MS = 10 * 60 * 1000;
+const PER_WINDOW = 25;                /* designs per address per 10 minutes */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------------------------------------------------------- helpers */
+function fail(errors, what) {
+    if (errors && errors.length) {
+        throw new Error(what + ': ' + errors.map((e) => (e.field ? e.field.join('.') + ' ' : '') + e.message).join('; '));
+    }
+}
+
+/* What kind of image is this, really? The name and the content type a caller
+   sends are just claims, so the first bytes decide. */
+function sniff(buf) {
+    if (buf.length < 16) return null;
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+    if (buf.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { ext: 'png', mime: 'image/png' };
+    if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+    return null;
+}
+
+function fromBase64(value, limit, what) {
+    const s = String(value || '').replace(/^data:[^,]*,/, '');
+    if (!s) throw new Error(what + ' missing');
+    if (s.length > limit * 1.4) throw new Error(what + ' is too large');
+    const buf = Buffer.from(s, 'base64');
+    if (!buf.length) throw new Error(what + ' is empty');
+    if (buf.length > limit) throw new Error(what + ' is too large');
+    const kind = sniff(buf);
+    if (!kind) throw new Error(what + ' is not a JPEG, PNG or WebP');
+    return { buf, kind };
+}
+
+/* A SKU of our own, so the custom design never collides with a design number.
+   Short, upper case, and sortable by when it was made. */
+function newSku() {
+    const prefix = (process.env.CUSTOM_SKU_PREFIX || 'C').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'C';
+    const t = (Math.floor(Date.now() / 1000) % 60466176).toString(36).toUpperCase().padStart(5, '0');
+    const r = Math.random().toString(36).slice(2, 4).toUpperCase().padStart(2, '0');
+    return prefix + t + r;   /* e.g. CJ4K7Q2B — short enough to read on the supplier CSV */
+}
+
+const clean = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max || 80);
+
+/* ------------------------------------------------------- Shopify Files put */
+async function putFile(buf, filename, mime) {
+    const staged = await graphqlRequest(
+        `mutation($input:[StagedUploadInput!]!){ stagedUploadsCreate(input:$input){
+            stagedTargets{ url resourceUrl parameters{ name value } } userErrors{ field message } } }`,
+        { input: [{ resource: 'FILE', filename, mimeType: mime, httpMethod: 'POST', fileSize: String(buf.length) }] }
+    );
+    fail(staged.stagedUploadsCreate.userErrors, 'staged upload');
+    const target = staged.stagedUploadsCreate.stagedTargets[0];
+    if (!target) throw new Error('Shopify gave no upload target');
+
+    const FormData = require('form-data');
+    const form = new FormData();
+    target.parameters.forEach((p) => form.append(p.name, p.value));
+    form.append('file', buf, { filename, contentType: mime });
+    const up = await axios.post(target.url, form, {
+        headers: form.getHeaders(), timeout: 60000,
+        maxBodyLength: Infinity, maxContentLength: Infinity, validateStatus: () => true
+    });
+    if (up.status < 200 || up.status >= 300) throw new Error('upload http ' + up.status);
+
+    const made = await graphqlRequest(
+        `mutation($files:[FileCreateInput!]!){ fileCreate(files:$files){ files{ id fileStatus } userErrors{ field message } } }`,
+        { files: [{ originalSource: target.resourceUrl, contentType: 'FILE', filename, alt: filename }] }
+    );
+    fail(made.fileCreate.userErrors, 'file create');
+    const id = made.fileCreate.files[0].id;
+
+    /* Shopify processes the file after it is created, so wait for its URL */
+    const started = Date.now();
+    for (;;) {
+        const q = await graphqlRequest(
+            `query($ids:[ID!]!){ nodes(ids:$ids){ id ... on GenericFile{ url fileStatus } ... on MediaImage{ fileStatus image{ url } } } }`,
+            { ids: [id] }
+        );
+        const n = q.nodes[0] || {};
+        const url = n.url || (n.image ? n.image.url : '');
+        if (n.fileStatus === 'READY' && url) return { id, url };
+        if (n.fileStatus === 'FAILED') throw new Error('Shopify could not process the file');
+        if (Date.now() - started > 60000) throw new Error('Shopify did not finish the file in time');
+        await sleep(1200);
+    }
+}
+
+/* ------------------------------------------------------------- NBE hand-off */
+/* NBE keeps one image per design, named exactly after the SKU. A custom case is
+   a design like any other, so its print file goes up the same way the pipeline
+   sends a published design's.  Untested against the live portal: NBE was down
+   when this was written. */
+async function sendToNbe(sku, printUrl, filename) {
+    const base = (process.env.NBE_API_BASE || '').trim().replace(/\/+$/, '').replace(/\/api\/external$/, '');
+    const key = (process.env.NBE_API_KEY || '').trim();
+    if (!base || !key) throw new Error('NBE is not configured on the server (NBE_API_BASE / NBE_API_KEY)');
+    if (!/^https:\/\/cdn\.shopify\.com\//.test(printUrl)) throw new Error('print file must be a Shopify Files URL');
+
+    const got = await axios.get(printUrl, { responseType: 'arraybuffer', timeout: 60000 });
+    const bytes = Buffer.from(got.data);
+    if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error('the stored print file is not a JPEG');
+
+    const FormData = require('form-data');
+    const form = new FormData();
+    form.append('name', sku);
+    form.append('image', bytes, { filename: filename || (sku + '.jpg'), contentType: 'image/jpeg' });
+    const up = await axios.post(base + '/api/external/vendor-images/', form, {
+        headers: Object.assign({ 'X-Customer-Api-Key': key }, form.getHeaders()),
+        timeout: 60000, maxBodyLength: Infinity, maxContentLength: Infinity, validateStatus: () => true
+    });
+    if (up.status < 200 || up.status >= 300) {
+        throw new Error('NBE answered ' + up.status + ' ' + JSON.stringify(up.data).slice(0, 200));
+    }
+    return { bytes: bytes.length, nbe: (up.data && up.data.id) || true };
+}
+
+/* ------------------------------------------------------------------ mount */
+function mountCustomCase(app) {
+    const r = express.Router();
+    const hits = new Map();
+
+    const h = (fn) => async (req, res) => {
+        try { res.json(Object.assign({ ok: true }, await fn(req, res))); }
+        catch (e) {
+            console.error('[CUSTOM]', req.method, req.path, e.message);
+            res.status(400).json({ ok: false, error: String(e.message || e).slice(0, 300) });
+        }
+    };
+
+    /* one address cannot flood the store with files */
+    const limit = (req, res, next) => {
+        const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unknown';
+        const now = Date.now();
+        const list = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
+        if (list.length >= PER_WINDOW) {
+            return res.status(429).json({ ok: false, error: 'Too many designs from here just now. Give it a few minutes.' });
+        }
+        list.push(now); hits.set(ip, list);
+        if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < WINDOW_MS)) hits.delete(k);
+        next();
+    };
+
+    r.get('/health', h(async () => ({
+        shopify: !!(process.env.SHOPIFY_STORE_DOMAIN && process.env.SHOPIFY_CLIENT_ID),
+        nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY)
+    })));
+
+    /* The shopper pressed Add to bag. Keep the two images and hand back the SKU
+       the bag, the order and NBE will all use for this one case. */
+    r.post('/design', limit, h(async (req) => {
+        const print = fromBase64(req.body.print, MAX_PRINT, 'The print file');
+        const preview = fromBase64(req.body.preview, MAX_PREVIEW, 'The preview');
+        if (print.kind.ext !== 'jpg') throw new Error('The print file must be a JPEG');
+
+        const sku = newSku();
+        const model = clean(req.body.model, 60);
+        const caseType = clean(req.body.caseType, 40);
+
+        const printFile = await putFile(print.buf, sku + '_PRINT.jpg', 'image/jpeg');
+        const previewFile = await putFile(preview.buf, sku + '_PREVIEW.' + preview.kind.ext, preview.kind.mime);
+
+        console.log('[CUSTOM] design', sku, model || '-', caseType || '-',
+            Math.round(print.buf.length / 1024) + 'KB print');
+
+        return {
+            sku,
+            print: printFile.url, printId: printFile.id,
+            preview: previewFile.url, previewId: previewFile.id
+        };
+    }));
+
+    /* Send one custom design's print file to NBE under its SKU. Called by the
+       dashboard when the order is being fulfilled, or by hand for a retry. */
+    r.post('/nbe', h(async (req) => {
+        const sku = clean(req.body.sku, 40);
+        const url = String(req.body.print || '');
+        if (!sku) throw new Error('SKU missing');
+        return await sendToNbe(sku, url, sku + '.jpg');
+    }));
+
+    app.use('/api/custom', r);
+}
+
+module.exports = { mountCustomCase, sendToNbe, newSku };
