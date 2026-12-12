@@ -32,6 +32,10 @@ function soften(a, W, H, r) {
 
 const rawRGB = (buf, W, H, kernel) => sharp(buf).resize(W, H, { fit: 'fill', kernel: kernel || 'lanczos3' }).removeAlpha().raw().toBuffer();
 
+/* the phone-model mockups (keys 9xx) drew the design a little left of the case; each is moved
+   right so it sits on the case the way the main mockup (13/14/15/16 Pro) does. Measured in
+   900 px output; the angled Duo views take the average. Main, Glass and Snap stay as they are. */
+const MODEL_NUDGE = {"901": 0.006, "902": 0.01111, "903": 0.01065, "904": 0.01065, "905": 0.01278, "906": 0.01422, "907": 0.00778, "908": 0.01122, "909": 0.00933, "910": 0.01278};
 /* each view unpacked once per warm server, full size or a small card size */
 const VIEW = new Map();
 function viewData(key, w, card) {
@@ -51,11 +55,12 @@ function viewData(key, w, card) {
             for (let q = 0; q < W * H; q++) { DU[q] = uv[q * 3] * du + f.lo[0]; DV[q] = uv[q * 3 + 1] * dv + f.lo[1]; }
             soften(DU, W, H, 3); soften(DV, W, H, 3);
         }
+        const nx = key[0] === '9' ? (process.env.CC_NUDGE_OFF ? 0 : (MODEL_NUDGE[key] || 0)) : 0;
         for (let y = 0; y < H; y++) {
             for (let x = 0; x < W; x++) {
-                const i = y * W + x;
-                map[i * 2] = f.u[0] * (x / W) + f.u[1] * (y / H) + f.u[2] + (DU ? DU[i] / SLOTW : 0);
-                map[i * 2 + 1] = f.v[0] * (x / W) + f.v[1] * (y / H) + f.v[2] + (DV ? DV[i] / SLOTH : 0);
+                const i = y * W + x, fx = x / W - nx;
+                map[i * 2] = f.u[0] * fx + f.u[1] * (y / H) + f.u[2] + (DU ? DU[i] / SLOTW : 0);
+                map[i * 2 + 1] = f.v[0] * fx + f.v[1] * (y / H) + f.v[2] + (DV ? DV[i] / SLOTH : 0);
             }
         }
         const sw = Math.max(120, Math.round(f.w / Math.max(Math.abs(f.u[0]), Math.abs(f.v[0]))));

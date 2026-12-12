@@ -428,7 +428,33 @@
     }
     const colors = {};
     if (o.bg) rig.bg.layers.forEach((id) => { colors[id] = o.bg; });
-    return { vis, moved: view.moved || {}, look: view.look || {}, slots: o.slots || {}, colors, cache: o.cache || null };
+    const slots = view.kind === 'model' ? nudgedSlots(T, o.slots || {}) : (o.slots || {});
+    return { vis, moved: view.moved || {}, look: view.look || {}, slots, colors, cache: o.cache || null };
+  }
+  /* The phone-model mockups sit the design a little left of the case. In Photoshop the fix is
+     moving the design 40 px right inside the smart object (Shift+Right x4 in the 2000 px print),
+     so model views get the print shifted that much; the main, Glass and Snap views are left alone.
+     The strip uncovered on the left repeats the print's edge, so nothing turns see-through. */
+  const MODEL_PRINT_NUDGE = 40;
+  const NUDGED = new WeakMap();
+  function nudgedSlots(T, slots) {
+    const out = {};
+    for (const k in slots) {
+      const c = slots[k];
+      const full = T.tpl.slotSize(k);
+      if (!c || !c.width || !full || !MODEL_PRINT_NUDGE) { out[k] = c; continue; }
+      const hit = NUDGED.get(c);
+      if (hit && hit.v === c._v) { out[k] = hit.c; continue; }
+      const dx = Math.round(MODEL_PRINT_NUDGE * c.width / full.w);
+      const n = document.createElement('canvas'); n.width = c.width; n.height = c.height;
+      const x = n.getContext('2d');
+      x.drawImage(c, dx, 0);
+      if (dx > 0) x.drawImage(c, 0, 0, 1, c.height, 0, 0, dx, c.height);
+      n._v = (c._v == null ? 0 : c._v) + ':n' + dx;
+      NUDGED.set(c, { v: c._v, c: n });
+      out[k] = n;
+    }
+    return out;
   }
   /* slot canvases showing the mockup's own placeholder art */
   function placeholderSlots(T) {
