@@ -31,7 +31,7 @@
     templateHandle: 'template-case',
     slotPrimary: 'armoured design', slotSecondary: 'glass design',
     deviceGroup: 'device', bgLayer: 'BACKGROUND COLOR ELEMENT LINKED',
-    maxWidth: 1080, minKB: 100, maxKB: 130, printQuality: 1,
+    maxWidth: 1200, minKB: 150, maxKB: 195, printQuality: 1,
     /* the GRL mark printed on every case: share of the slot width, and where its
        centre sits as a share of the slot, measured from the middle */
     mark: { on: true, w: 0.20, dx: 0, dy: 0.345, color: '#ffffff', blend: 'normal', opacity: 1 }
@@ -42,7 +42,8 @@
         const s = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('grl_pipe_settings') || '{}'));
         s.mark = Object.assign({}, DEFAULTS.mark, s.mark || {});
         /* the first version capped images at 100-120 KB, well under what the store's own images weigh */
-        if (+s.maxKB === 120 || +s.maxKB === 240) { s.minKB = DEFAULTS.minKB; s.maxKB = DEFAULTS.maxKB; }
+        if (+s.maxKB === 120 || +s.maxKB === 240 || +s.maxKB === 130) { s.minKB = DEFAULTS.minKB; s.maxKB = DEFAULTS.maxKB; }
+        if (+s.maxWidth === 1080) s.maxWidth = DEFAULTS.maxWidth;
         return s;
       } catch (e) { return Object.assign({}, DEFAULTS); }
     },

@@ -89,6 +89,15 @@
     UI.render();
   }
 
+  /* the Creator hands its whole batch over in one go */
+  UI.designsPublish = async function (ids) {
+    await load(false);
+    D.picked = new Set((ids || []).filter((id) => D.list.some((r) => r.id === id)));
+    if (!D.picked.size) { UI.render(); return toast('Save the designs first', 'bad'); }
+    UI.go('designs');
+    await publishRun();
+  };
+
   function runCard() {
     const r = D.run;
     const rows = r.order.map((rec) => {
@@ -168,6 +177,6 @@
     const grid = h('div', { class: 'grid dgrid' }, D.list.map(card));
     return page('Designs', '',
       h('button', { class: 'btn ghost', onclick: () => load() }, 'Refresh'),
-      D.run ? runCard() : null, head, grid);
+      h('div', { class: 'stack' }, D.run ? runCard() : null, head, grid));
   };
 })();

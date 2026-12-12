@@ -894,6 +894,45 @@ tr.sel td { background: var(--pink-soft); }
   width: 100%;
   max-width: 320px;
   border-radius: 20px;
-  background: var(--card-2, #17171b);
+  background: var(--glass);
   display: block;
 }
+
+/* ------------------------------------------------- the Creator's batch strip */
+.batchbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.bchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 230px;
+  padding: 9px 18px 9px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--dim);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.bchip .bnum {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .07);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+.bchip.on { color: var(--pink-ink); border-color: transparent; background: var(--pink); }
+.bchip.on .bnum { background: rgba(0, 0, 0, .14); }
+.bchip.add { padding: 9px 0; width: 44px; justify-content: center; font-size: 19px; }
+.bchip:disabled { opacity: .5; cursor: default; }

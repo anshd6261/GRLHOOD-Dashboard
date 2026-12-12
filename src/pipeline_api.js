@@ -14,6 +14,7 @@ const dropbox = require('./dropbox');
 const NS = 'grl_pipeline';
 const passcode = () => (process.env.PIPELINE_KEY || process.env.FACTORY_CLOUD_TOKEN || 'grlhood').trim();
 const onDefaultPasscode = () => !process.env.PIPELINE_KEY && !process.env.FACTORY_CLOUD_TOKEN;
+const aiReady = () => !!process.env.ANTHROPIC_API_KEY;
 const dropboxReady = () => !!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET);
 const gid = (id) => String(id).split('/').pop();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -205,7 +206,62 @@ function mountPipeline(app) {
             dropbox: dropboxReady() && !onDefaultPasscode(),
             dropboxLocked: dropboxReady() && onDefaultPasscode(),
             nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY),
+            ai: aiReady(),
             defaultPasscode: onDefaultPasscode()
+        };
+    }));
+
+    /* Claude looks at the rendered case and names it. One word, in the register
+       GRLHOOD and BURGA use: a noun you would put on a perfume, not a caption. */
+    r.post('/name', h(async (req) => {
+        if (!aiReady()) throw new Error('Set ANTHROPIC_API_KEY on the server to let Claude name designs');
+        const b = req.body || {};
+        const media = String(b.media || 'image/webp');
+        const data = String(b.image || '').replace(/^data:[^,]+,/, '');
+        if (!data) throw new Error('Send the rendered image');
+        const taken = (Array.isArray(b.taken) ? b.taken : []).slice(0, 120).join(', ');
+        const prompt = [
+            'You name phone cases for GRLHOOD, an Indian brand in the same register as BURGA.',
+            'Look at the case in the image and answer with JSON only, no prose, no code fence:',
+            '{"name":"","description":"","seoTitle":"","seoDescription":"","styles":[],"colors":[]}',
+            '',
+            'name: ONE word, uppercase, 3-12 letters. It is the product name.',
+            '  The register is perfume and fashion, never a literal description of the print.',
+            '  Good: BELLADONNA, SWAG, MIRAGE, SERENITY, COQUETTE, AMORE, NIRVANA, EMBER, OASIS, PEARL, RIVIERA, JADE, VELOURS.',
+            '  Bad: FLOWERS, BLUE CASE, PINK FLORAL, DESIGN 3, ABSTRACT.',
+            '  A French or Italian word is welcome when it suits the artwork.',
+            taken ? '  These names are taken, pick a different one: ' + taken : '',
+            '',
+            'description: 2-3 sentences of body copy for the product page, second person,',
+            '  about how the case looks and feels. No bullet points, no HTML, no hype words like "stunning".',
+            'seoTitle: under 60 characters, in the shape "NAME Phone Case" plus a few words of what it is.',
+            'seoDescription: 140-155 characters, a sentence someone would click in Google.',
+            'styles: 1-3 short lowercase words for the look (e.g. floral, abstract, y2k, minimal, gothic).',
+            'colors: 1-3 plain colour words that dominate the artwork.'
+        ].filter(Boolean).join('\n');
+        const { data: out } = await axios.post('https://api.anthropic.com/v1/messages', {
+            model: 'claude-sonnet-5-5',
+            max_tokens: 700,
+            messages: [{ role: 'user', content: [
+                { type: 'image', source: { type: 'base64', media_type: media, data } },
+                { type: 'text', text: prompt }
+            ] }]
+        }, {
+            headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+            timeout: 60000
+        });
+        const text = (out.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+        let j;
+        try { j = JSON.parse(text.replace(/^[^{]*/, '').replace(/[^}]*$/, '')); }
+        catch (e) { throw new Error('Claude did not answer in JSON'); }
+        const word = String(j.name || '').toUpperCase().replace(/[^A-Z\u00C0-\u024F ]/g, '').trim().split(/\s+/)[0] || '';
+        return {
+            name: word,
+            description: String(j.description || '').trim(),
+            seoTitle: String(j.seoTitle || '').trim().slice(0, 60),
+            seoDescription: String(j.seoDescription || '').trim().slice(0, 160),
+            styles: (Array.isArray(j.styles) ? j.styles : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 3),
+            colors: (Array.isArray(j.colors) ? j.colors : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
         };
     }));
 

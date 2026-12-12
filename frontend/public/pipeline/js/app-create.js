@@ -22,6 +22,15 @@
   });
   let C = fresh();
   let gen = 0;
+  /* Several images dropped at once are several cases, not several layers on
+     one case. `batch` is that working set; the strip switches between them. */
+  let batch = [];
+  const noteBatch = (id, title) => {
+    if (!id) return;
+    const at = batch.filter((b) => b.id === id)[0];
+    if (at) { at.title = title || at.title; return; }
+    batch.push({ id, title: title || 'Untitled' });
+  };
 
   const liveLayers = () => C.layers.filter((l) => l.on !== false);
   const draft = () => ({
@@ -157,6 +166,45 @@
       return out[0] ? out[0].blob : null;
     } catch (e) { return pngOf(C.layers[0].img, 400, Math.round(400 * C.layers[0].img.height / C.layers[0].img.width)); }
   }
+  /* Claude looks at the rendered case and names it, writes the copy and the
+     SEO. Anything the user has already typed is left alone. */
+  let naming = false;
+  async function nameWithClaude(btn) {
+    if (naming) return;
+    const T = S.T;
+    if (!T || !liveLayers().length) return toast('Add an image first', 'bad');
+    naming = true;
+    const was = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Looking at it…'; }
+    try {
+      const blob = await thumbOf();
+      if (!blob) throw new Error('Could not render the case');
+      const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(blob); });
+      let taken = [];
+      try { taken = (await G.designs.list()).map((r) => r.title).filter(Boolean); } catch (e) { /* names are a nicety */ }
+      const j = await G.api.post('/name', { image: b64.replace(/^data:[^,]+,/, ''), media: blob.type || 'image/webp', taken });
+      if (j.name) C.title = j.name;
+      if (j.description) { C.descriptionHtml = '<p>' + j.description.replace(/\n+/g, '</p><p>') + '</p>'; C.descTouched = true; }
+      if (j.seoTitle) { C.seoTitle = j.seoTitle; C.seoTouched = true; }
+      if (j.seoDescription) C.seoDescription = j.seoDescription;
+      const add = (list, vocab, into) => (list || []).forEach((x) => {
+        const hit = (S.vocab[vocab] || []).filter((v) => v.toLowerCase() === String(x).toLowerCase())[0];
+        const val = hit || x;
+        if (into.indexOf(val) < 0) into.push(val);
+      });
+      add(j.styles, 'styles', C.styles);
+      add(j.colors, 'colors', C.colors);
+      C.handle = autoHandle(); C.handleTouched = false;
+      toast('Named "' + (j.name || C.title) + '"', 'ok');
+      UI.render();
+    } catch (e) {
+      toast(e.message, 'bad');
+      if (btn) { btn.disabled = false; btn.textContent = was; }
+    }
+    naming = false;
+  }
+  UI.creatorName = nameWithClaude;
+
   async function saveDesign(quiet) {
     if (!liveLayers().length) { toast('Add an image first', 'bad'); return ''; }
     if (!C.title.trim()) { toast('Give the product a name', 'bad'); return ''; }
@@ -179,6 +227,7 @@
       createdAt: (prev && prev.createdAt) || Date.now()
     });
     C.savedId = id;
+    noteBatch(id, C.title.trim());
     if (!quiet) toast('Saved to Designs', 'ok');
     return id;
   }
@@ -199,7 +248,7 @@
     }
     await hydrate(rec);
     C = fresh(); restore(rec.state);
-    C.savedId = id; C.step = 1;
+    C.savedId = id; C.step = 1; noteBatch(id, (rec.title || '').trim());
     C.palette = C.layers[0] ? paletteOf(C.layers[0].img) : [];
     hist.past.length = 0; hist.future.length = 0; hist.on = false;
     UI.go('create');
@@ -237,22 +286,63 @@
   UI.creator = { save: saveDesign, open: openDesign, job: jobOf, currentId: () => C.savedId, busy: () => C.running };
 
   // ------------------------------------------------------------- art
+  async function putLayer(f) {
+    let bmp;
+    try { bmp = await createImageBitmap(f); } catch (e) { toast('"' + f.name + '" could not be opened', 'bad'); return false; }
+    const L = { id: 'L' + (++uid), img: bmp, name: f.name.replace(/\.[^.]+$/, ''), on: true, opacity: 1, blend: 'normal', adj: defAdj() };
+    pool.set(L.id, bmp);
+    C.layers.push(L); C.sel = L.id;
+    if (!C.title) C.title = L.name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+    return true;
+  }
+  /* what a sibling design starts from: the case settings, not the artwork */
+  const baseFrom = () => ({
+    bg: C.bg, device: C.device, status: C.status,
+    colors: C.colors.slice(), styles: C.styles.slice(), groups: C.groups.slice(),
+    viewIds: C.viewIds ? new Set(C.viewIds) : null,
+    designAdj: Object.assign({}, C.designAdj), finalAdj: Object.assign({}, C.finalAdj),
+    slotBg: Object.assign({}, C.slotBg)
+  });
   async function addArt(files) {
     const list = [...files.values()].filter((x) => /^image\//.test(x.type) || /\.(png|jpe?g|webp|avif|gif)$/i.test(x.name));
     if (!list.length) return toast('Use a PNG, JPG or WebP file', 'bad');
-    let added = 0;
-    for (const f of list) {
-      let bmp;
-      try { bmp = await createImageBitmap(f); } catch (e) { toast('"' + f.name + '" could not be opened', 'bad'); continue; }
-      const L = { id: 'L' + (++uid), img: bmp, name: f.name.replace(/\.[^.]+$/, ''), on: true, opacity: 1, blend: 'normal', adj: defAdj() };
-      pool.set(L.id, bmp);
-      C.layers.push(L); C.sel = L.id; added++;
-      if (!C.title) C.title = L.name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (list.length === 1 || !S.T) {
+      let added = 0;
+      for (const f of list) if (await putLayer(f)) added++;
+      if (!added) return;
+      await ensureMark();
+      C.rev++; C.palette = paletteOf(C.layers[0].img); C.result = null; C.plan = {};
+      mark(); UI.render();
+      return;
     }
-    if (!added) return;
-    await ensureMark();
-    C.rev++; C.palette = paletteOf(C.layers[0].img); C.result = null; C.plan = {};
-    mark(); UI.render();
+    const base = baseFrom();
+    if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
+    let first = '';
+    for (const f of list) {
+      C = fresh(); Object.assign(C, base); C.step = 1;
+      hist.past.length = 0; hist.future.length = 0; hist.on = false;
+      if (!(await putLayer(f))) continue;
+      await ensureMark();
+      C.rev++; C.palette = paletteOf(C.layers[0].img);
+      const id = await saveDesign(true);
+      if (!id) continue;
+      noteBatch(id, C.title.trim());
+      if (!first) first = id;
+    }
+    if (first) await openDesign(first);
+    if (UI.designsReload) UI.designsReload();
+    toast(list.length + ' cases ready — switch between them at the top', 'ok');
+    UI.render();
+  }
+  async function switchTo(id) {
+    if (C.running || id === C.savedId) return;
+    const step = C.step;
+    if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
+    if (await openDesign(id)) { C.step = Math.min(step, 4); UI.render(); }
+  }
+  function startFresh() {
+    C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false;
+    UI.render();
   }
   function removeLayer(id) {
     C.layers = C.layers.filter((l) => l.id !== id);
@@ -414,7 +504,12 @@
       UI.dropZone(C.layers.length ? 'Add another image' : 'Drop the artwork', h('span', null, 'PNG, JPG or WebP · drop, click, or paste with ⌘V'), addArt, { accept: 'image/*', multiple: true, paste: true }));
     const right = h('aside', { class: 'rail' },
       h('div', { class: 'stack m' },
-        field('Product name', h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; if (nextBtn) nextBtn.disabled = !ready(); } })),
+        field('Product name', h('div', { class: 'stack xs' },
+          h('input', { class: 'in', value: C.title, placeholder: 'LE BAISER', oninput: (e) => { C.title = e.target.value; if (nextBtn) nextBtn.disabled = !ready(); } }),
+          h('button', {
+            class: 'btn sm ghost wide', disabled: !liveLayers().length,
+            onclick: (e) => nameWithClaude(e.currentTarget)
+          }, 'Name it with Claude'))),
         S.templates.length > 1
           ? field('Mockup', UI.select(S.templates.map((t) => [t.id, t.name]), T.rec.id, async (id) => { await UI.useTemplate(id, true); C.place = {}; C.viewIds = null; C.slot = ''; UI.render(); }, 'in'))
           : h('div', { class: 'kv' },
@@ -636,8 +731,12 @@
           title: hex, onclick: () => retintMark(hex)
         })),
         h('button', { class: 'btn sm ghost', onclick: () => { const L = sel(); if (L) { L.on = L.on === false; C.rev++; C.result = null; UI.render(); } } }, (sel() || {}).on === false ? 'Show mark' : 'Hide mark'))) : null,
-      field('Behind the design', h('div', { class: 'row' }, bgIn,
-        h('button', { class: 'btn sm ghost', onclick: () => { C.slotBg[C.slot] = ''; changed(); } }, 'Transparent'))));
+      field('Case colour', h('div', { class: 'row wrap' }, bgIn,
+        ...['#ffffff', '#111111', '#f3c6d5', '#c9a6b6', '#b8c4bb', '#e8ddd1'].map((hex) => h('button', {
+          class: 'sw' + ((C.slotBg[C.slot] || '') === hex ? ' on' : ''), style: 'background:' + hex,
+          title: hex, onclick: () => { C.slotBg[C.slot] = hex; changed(); }
+        })),
+        h('button', { class: 'btn sm ghost', onclick: () => { C.slotBg[C.slot] = ''; changed(); } }, 'Clear'))));
 
     let tab = designTab;
     const panelBody = h('div');
@@ -992,7 +1091,7 @@
           h('p', { class: 'dim small' }, r.images.length + ' images attached' + (r.handle ? ' · /products/' + r.handle : '')),
           r.warnings.length ? h('div', { class: 'note' }, h('div', null, h('b', null, 'Check these: '), r.warnings.map((w) => h('div', null, w)))) : null,
           h('div', { class: 'row wrap' }, h('a', { class: 'btn pri', href: r.admin, target: '_blank', rel: 'noopener' }, 'Open in Shopify'),
-            h('button', { class: 'btn', onclick: () => { C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false; UI.render(); } }, 'New product'))));
+            h('button', { class: 'btn', onclick: () => { batch = []; startFresh(); } }, 'New product'))));
       } else {
         kids.push(h('div', { class: 'card flat stack s' },
           h('h3', null, C.title.trim()),
@@ -1064,12 +1163,25 @@
     const steps = h('nav', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) },
       h('span', { class: 'n' }, i < C.step ? UI.icon('check') : String(i + 1)), name)));
     const body = [artStep, designStep, viewsStep, finishStep, detailsStep, publishStep][C.step](T);
+    const strip = batch.length < 2 ? null : h('div', { class: 'batchbar' },
+      batch.map((b, i) => h('button', {
+        class: 'bchip' + (b.id === C.savedId ? ' on' : ''), disabled: C.running, type: 'button',
+        onclick: () => switchTo(b.id)
+      }, h('span', { class: 'bnum' }, String(i + 1)), h('span', { class: 'trunc' }, b.title || 'Untitled'))),
+      h('button', { class: 'bchip add', disabled: C.running, type: 'button', title: 'Start another case', onclick: async () => {
+        if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
+        const base = baseFrom(); startFresh(); Object.assign(C, base); UI.render();
+      } }, '+'),
+      h('button', { class: 'btn sm pri', disabled: C.running, type: 'button', onclick: async () => {
+        if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
+        if (UI.designsPublish) UI.designsPublish(batch.map((b) => b.id));
+      } }, 'Publish all ' + batch.length));
     const acts = h('div', { class: 'row', style: { gap: '10px' } },
       C.layers.length ? h('button', { class: 'btn', disabled: C.running, onclick: async () => { const id = await saveDesign(); if (id) { if (UI.designsReload) UI.designsReload(); UI.render(); } } }, C.savedId ? 'Save' : 'Save for later') : null,
-      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false; UI.render(); } } }, 'Start over') : null);
+      C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { batch = []; startFresh(); } } }, 'Start over') : null);
     return page('Case Creator', C.title ? C.title : 'One artwork in, a full product out.',
       C.layers.length ? acts : null,
-      steps, body);
+      strip, steps, body);
   };
   const prevChange = UI.onTemplateChange;
   UI.onTemplateChange = () => { prevChange && prevChange(); C.place = {}; C.viewIds = null; C.slot = ''; C.pv = ''; C.result = null; C.plan = {}; };
