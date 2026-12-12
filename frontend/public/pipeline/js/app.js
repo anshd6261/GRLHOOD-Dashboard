@@ -45,6 +45,7 @@
     mockups: 'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7h3v3H9z',
     models: 'M4 6h16M4 12h16M4 18h10',
     designs: 'M4 5.5A1.5 1.5 0 0 1 5.5 4h4l1.5 2h7.5A1.5 1.5 0 0 1 20 7.5v11A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5z',
+    activity: 'M3 12h4l3-7 4 14 3-7h4',
     settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.200L14.200 3h-4l-.4 2.700a7 7 0 0 0-2 1.200l-2.300-1-2 3.400 2 1.500a7 7 0 0 0 0 2.400l-2 1.500 2 3.400 2.300-1a7 7 0 0 0 2 1.200l.4 2.700h4l.4-2.700a7 7 0 0 0 2-1.200l2.300 1 2-3.400-2-1.500c.1-.4.1-.8.1-1.200z',
     eye: 'M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     eyeoff: 'M3 3l18 18M10.500 6.200A9 9 0 0 1 12 6c6.500 0 10 6 10 6a17 17 0 0 1-3 3.700M6.300 7.700A17 17 0 0 0 2 12s3.500 6 10 6a9 9 0 0 0 3.300-.6',
@@ -203,11 +204,14 @@
   };
 
   // ------------------------------------------------------------ shell
-  const TABS = [['home', 'Home'], ['create', 'Create'], ['designs', 'Designs'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
+  const TABS = [['home', 'Home'], ['create', 'Create'], ['designs', 'Designs'], ['activity', 'Activity'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
   function paintNav() {
     const nav = $('#nav');
     nav.replaceChildren();
-    TABS.forEach(([id, label]) => nav.appendChild(h('button', { type: 'button', class: S.tab === id ? 'on' : '', onclick: () => go(id) }, icon(id), label)));
+    TABS.forEach(([id, label]) => {
+      const n = UI.navBadge ? UI.navBadge(id) : 0;
+      nav.appendChild(h('button', { type: 'button', class: S.tab === id ? 'on' : '', onclick: () => go(id) }, icon(id), label, n ? h('i', { class: 'nb' }, String(n)) : null));
+    });
   }
   function paintConn() {
     const c = $('#conn');
@@ -485,5 +489,5 @@
     render();
   };
 
-  Object.assign(UI, { h, $, add, icon, toast, paint, field, seg, chipSet, modal, download, readDrop, readPaste, fromInput, rootAtManifest, ago, go, render, page, connect, refreshTemplates, useTemplate, saveRig });
+  Object.assign(UI, { h, $, add, icon, toast, paint, field, seg, chipSet, modal, download, readDrop, readPaste, fromInput, rootAtManifest, ago, go, render, paintNav, page, connect, refreshTemplates, useTemplate, saveRig });
 })();

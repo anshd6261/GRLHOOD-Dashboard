@@ -165,7 +165,8 @@
   }
   async function thumbOf() {
     const T = S.T; if (!T) return null;
-    const v = G.previewOrder(chosen(T))[0] || G.previewOrder(G.sortedViews(T.rig, true))[0];
+    /* every preview is the iPhone 17 Pro mockup, whether or not that view is being published */
+    const v = G.previewOrder(G.sortedViews(T.rig, true))[0] || G.previewOrder(chosen(T))[0];
     if (!v) return null;
     try {
       const out = await G.renderViews(T, draft(), [v]);
@@ -229,7 +230,7 @@
     const prev = await G.designs.get(id);
     await G.designs.put({
       id, title: C.title.trim(), state: snapshot(),
-      thumb: thumb || (prev && prev.thumb) || null,
+      thumb: thumb || (prev && prev.thumb) || null, thumbV: thumb ? 2 : 0,
       tplId: S.T ? S.T.rec.id : '', tplName: S.T ? S.T.rec.name : '',
       views: C.viewIds ? C.viewIds.size : 0, status: C.status,
       colors: C.colors.slice(), styles: C.styles.slice(), groups: C.groups.slice(),

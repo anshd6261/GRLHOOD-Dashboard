@@ -801,9 +801,13 @@
     const res = prior || { images: [], sku: '', productId: '', admin: '', warnings: [], done: {} };
     if (!res.done) res.done = {};
     res.warnings = [];
+    if (!res.images) res.images = [];
     if (!res.job) res.job = (Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
     const o = opt || {}, one = (fn) => fn();
     const drawLock = o.drawLock || one, skuLock = o.skuLock || one;
+    /* the publish's own name is kept before anything is made, so one that is cut
+       off while its product is being created finds that product again */
+    if (o.progress) o.progress(res);
     const step = async (id, fn) => {
       if (res.done[id] != null) return on(id, 'done', res.done[id]);
       on(id, 'run', '');
@@ -812,6 +816,7 @@
         const text = msg ? (msg.text || msg) : '';
         on(id, msg && msg.skip ? 'skip' : 'done', text);
         if (!(msg && msg.skip)) res.done[id] = text;
+        if (o.progress) o.progress(res);
       } catch (e) { on(id, 'fail', e.message); throw Object.assign(e, { step: id, partial: res }); }
     };
     const soft = async (id, fn) => {
@@ -822,10 +827,14 @@
         const text = msg ? (msg.text || msg) : '';
         on(id, msg && msg.skip ? 'skip' : 'done', text);
         if (!(msg && msg.skip)) res.done[id] = text;
+        if (o.progress) o.progress(res);
       } catch (e) { on(id, 'fail', e.message); res.warnings.push(id + ': ' + e.message); }
     };
     await step('render', () => drawLock(async () => {
       res.images = await renderViews(T, draft, views, (a, b) => on('render', 'run', a + ' of ' + b));
+      /* picked up after the page was closed: the images are drawn again, the ones
+         already on the product keep their place */
+      if (res.mediaByName) res.images.forEach((im) => { if (res.mediaByName[im.name]) im.mediaId = res.mediaByName[im.name]; });
       res.rendered = true;
       return res.images.length + ' images, ' + Math.round(res.images.reduce((a, i) => a + i.blob.size, 0) / 1024) + ' KB';
     }));
@@ -886,6 +895,7 @@
       const tok = (await api.post('/dropbox/token')).token;
       const folder = '/PRODUCTS/' + MONTHS[new Date().getMonth()] + '/' + safe(draft.title).toUpperCase();
       const files = res.images.map((i) => ({ name: i.name, blob: i.blob }));
+      if (!res.pf && res.done.print != null) { try { res.pf = await drawLock(() => printFiles(T, draft)); } catch (e) { } }
       if (res.pf) files.push({ name: safe(draft.title) + ' ' + res.sku + '.png', blob: res.pf.png }, { name: safe(draft.title) + ' ' + res.sku + '_PRINT.jpg', blob: res.pf.jpg });
       let n = 0;
       for (const f of files) {
@@ -907,6 +917,14 @@
     });
     log.add('publish', 'Published "' + draft.title + '" as draft, SKU ' + res.sku + ' (' + res.images.length + ' images)');
     return res;
+  }
+
+  /* what a stopped publish had finished, small enough to keep with the saved design */
+  function slimResult(res) {
+    const done = Object.assign({}, res.done || {}); delete done.render;
+    const mediaByName = Object.assign({}, res.mediaByName || {});
+    (res.images || []).forEach((i) => { if (i.mediaId) mediaByName[i.name] = i.mediaId; });
+    return { job: res.job || '', productId: res.productId || '', admin: res.admin || '', sku: res.sku || '', variants: res.variants || null, design: res.design || null, done, mediaByName, at: Date.now() };
   }
 
   // ---------------------------------------- print files kept in Dropbox
@@ -967,6 +985,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, designs, cloud, STEPS,
-    autoRig, detectModelViews, previewOrder, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
+    slimResult, autoRig, detectModelViews, previewOrder, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);
