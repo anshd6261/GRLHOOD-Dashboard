@@ -36,9 +36,23 @@ const dropboxReady = () => !!(process.env.DROPBOX_REFRESH_TOKEN && process.env.D
 const gid = (id) => String(id).split('/').pop();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* Shopify asks callers to slow down when several publishes run side by side:
+   wait and send the same request again instead of failing the step. */
 async function gql(query, variables) {
-    return graphqlRequest(query, variables || {});
+    for (let n = 0; ; n++) {
+        try { return await graphqlRequest(query, variables || {}); }
+        catch (e) {
+            const st = e.response && e.response.status;
+            const busy = st === 429 || st === 502 || st === 503 || /THROTTLED|Throttled|ECONNRESET|ETIMEDOUT|socket hang up/.test(String(e.message || ''));
+            if (!busy || n >= 6) throw e;
+            await sleep(1200 + n * 900);
+        }
+    }
 }
+/* a publish names itself, so a create that is sent twice (the answer got lost
+   on the way back) returns the product it already made instead of a second one */
+const JOBS = new Map();
+const jobTag = (k) => { k = String(k || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 60); return k ? 'grl-job-' + k : ''; };
 function fail(errors, what) {
     if (errors && errors.length) {
         throw new Error(what + ': ' + errors.map((e) => (e.field ? e.field.join('.') + ' ' : '') + e.message).join('; '));
@@ -508,6 +522,17 @@ function mountPipeline(app) {
         const title = String(req.body.title || '').trim();
         const handle = String(req.body.templateHandle || 'template-case').trim();
         if (!title) throw new Error('enter a product name');
+        const tag = jobTag(req.body.job);
+        if (tag) {
+            if (JOBS.has(tag)) return JOBS.get(tag);
+            const f = await gql(`query($q:String!){ products(first:1, query:$q){ nodes{ id handle tags variants(first:100){ nodes{ id title } } } } }`, { q: 'tag:' + tag });
+            const old = f.products.nodes.filter((n) => (n.tags || []).indexOf(tag) > -1)[0];
+            if (old) {
+                const s0 = await shop();
+                const out0 = { productId: old.id, handle: old.handle, variants: old.variants.nodes, admin: 'https://' + s0.myshopifyDomain + '/admin/products/' + gid(old.id), reused: true };
+                JOBS.set(tag, out0); return out0;
+            }
+        }
         const t = await gql(`query($q:String!){ products(first:1, query:$q){ nodes{ id handle title } } }`, { q: 'handle:' + handle });
         const tpl = t.products.nodes.filter((n) => n.handle === handle)[0];
         if (!tpl) throw new Error('template product not found: ' + handle);
@@ -516,11 +541,25 @@ function mountPipeline(app) {
         fail(d.productDuplicate.userErrors, 'duplicate template');
         const p = d.productDuplicate.newProduct;
         const s = await shop();
-        return { productId: p.id, handle: p.handle, variants: p.variants.nodes, admin: 'https://' + s.myshopifyDomain + '/admin/products/' + gid(p.id) };
+        const out = { productId: p.id, handle: p.handle, variants: p.variants.nodes, admin: 'https://' + s.myshopifyDomain + '/admin/products/' + gid(p.id) };
+        if (tag) {
+            JOBS.set(tag, out);
+            if (JOBS.size > 400) JOBS.delete(JOBS.keys().next().value);
+            /* the tag is what a second server instance finds; the details step replaces all tags later */
+            try { await gql(`mutation($id:ID!,$t:[String!]!){ tagsAdd(id:$id, tags:$t){ userErrors{ message } } }`, { id: p.id, t: [tag] }); } catch (e) { }
+        }
+        return out;
     }));
 
     r.post('/product/media', h(async (req) => {
         const media = (req.body.media || []).map((m) => ({ originalSource: m.resourceUrl, mediaContentType: 'IMAGE', alt: m.alt || '' }));
+        /* sent twice? the images are already on the product: answer with those */
+        if (media.length) {
+            const have = await gql(`query($id:ID!){ product(id:$id){ media(first:250){ nodes{ id alt } } } }`, { id: req.body.productId });
+            const nodes = have.product ? have.product.media.nodes : [];
+            const tail = nodes.slice(-media.length);
+            if (tail.length === media.length && tail.every((n, i) => (n.alt || '') === media[i].alt)) return { mediaIds: tail.map((n) => n.id), reused: true };
+        }
         const d = await gql(`mutation($pid:ID!,$m:[CreateMediaInput!]!){ productCreateMedia(productId:$pid, media:$m){ media{ id } mediaUserErrors{ field message } } }`,
             { pid: req.body.productId, m: media });
         fail(d.productCreateMedia.mediaUserErrors, 'attach images');

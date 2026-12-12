@@ -7,7 +7,7 @@
   const D = {
     list: null,          // the saved records, newest first
     picked: new Set(),   // ids queued for a run
-    run: null,           // { order, at, state: {id: {step, msg, state}}, stop }
+    run: null,           // { order, state: {id: {step, msg, state}}, stop, live, done, failed }
     loading: false
   };
   const urls = new Map();
@@ -41,11 +41,24 @@
   };
 
   // ------------------------------------------------------------ the run
-  /* One design at a time. Each gets the same nine steps the Creator shows,
-     and a failure stops that design only — the rest of the queue carries on. */
+  /* Several designs at once. Each gets the same nine steps the Creator shows.
+     Drawing and the SKU are taken in turn (one canvas, one number at a time); the
+     uploads and the store calls of different designs run side by side.
+     A dropped connection is tried again from the step that stopped, so a design
+     never leaves a second half-made product behind. A failure stops that design
+     only — the rest of the run carries on. */
+  const AT_ONCE = 6;
+  const partials = new Map();     // design id -> what its stopped publish had finished
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const turns = () => { let tail = Promise.resolve(); return (fn) => { const run = tail.then(fn); tail = run.then(() => {}, () => {}); return run; }; };
+  let paintT = 0;
+  const paint = () => { if (paintT) return; paintT = setTimeout(() => { paintT = 0; UI.render(); }, 150); };
+  const transient = (e) => !!(e && (e.offline || /Failed to fetch|NetworkError|Load failed|answered 5\d\d|answered 429|THROTTLED|Throttled|timed? ?out/i.test(String(e.message || ''))));
+
   async function publishRun() {
     const ids = [...D.picked];
     if (!ids.length) return;
+    if (D.run && D.run.live) return;
     if (UI.creator && UI.creator.busy()) return toast('The Creator is publishing right now', 'bad');
     const order = ids.map((id) => D.list.filter((r) => r.id === id)[0]).filter(Boolean);
     const wrong = order.filter((r) => !S.T || r.tplId !== S.T.rec.id);
@@ -53,38 +66,68 @@
       const names = [...new Set(wrong.map((r) => r.tplName || 'another mockup'))].join(', ');
       return toast(wrong.length + ' of them were built on ' + names + '. Load that mockup first, or pick only this mockup’s designs.', 'bad');
     }
-    D.run = { order, at: 0, state: {}, stop: false, done: 0, failed: 0 };
+    const run = D.run = { order, state: {}, stop: false, done: 0, failed: 0, live: true };
     UI.render();
-    for (let i = 0; i < order.length; i++) {
-      if (D.run.stop) break;
-      const rec = order[i];
-      D.run.at = i;
-      D.run.state[rec.id] = { state: 'run', step: 'Starting', msg: '' };
-      UI.render();
+
+    let lastSku = 0;
+    const opt = {
+      drawLock: turns(), skuLock: turns(),
+      nextSku: () => (lastSku ? String(lastSku + 1) : ''),
+      skuUsed: (sku) => { const n = parseInt(sku, 10); lastSku = /^\d+$/.test(String(sku)) && n > 0 ? n : 0; },
+      skuFailed: () => { lastSku = 0; }            // let the server look the number up again
+    };
+
+    const one = async (rec) => {
+      const st = run.state[rec.id] = { state: 'run', step: 'Starting', msg: '' };
+      paint();
+      let job = null;
       try {
-        const job = await UI.creator.job(rec);
-        const res = await G.publish(job.T, job.draft, job.views, job.status, (id, state, msg) => {
-          const cur = D.run.state[rec.id];
-          if (!cur) return;
-          cur.step = (G.STEPS.filter((s) => s[0] === id)[0] || [id, id])[1] || id;
-          cur.msg = msg || '';
-          if (state === 'fail') cur.state = 'fail';
-          UI.render();
-        });
-        D.run.state[rec.id] = { state: 'done', step: res.sku ? 'SKU ' + res.sku : 'Published', msg: (res.warnings && res.warnings.length ? res.warnings.length + ' warning' + (res.warnings.length > 1 ? 's' : '') : ''), admin: res.admin, sku: res.sku };
-        D.run.done++;
+        job = await UI.creator.job(rec);
+        const on = (id, state, msg) => {
+          st.step = (G.STEPS.filter((x) => x[0] === id)[0] || [id, id])[1] || id;
+          st.msg = msg || '';
+          paint();
+        };
+        let res = null, prior = partials.get(rec.id) || null;
+        for (let n = 0; ; n++) {
+          try { res = await G.publish(job.T, job.draft, job.views, job.status, on, prior, opt); break; }
+          catch (e) {
+            if (e.partial) { prior = e.partial; partials.set(rec.id, prior); }
+            if (!transient(e) || n >= 3 || run.stop) throw e;
+            st.step = 'Trying again'; st.msg = e.message; paint();
+            await sleep(5000 * (n + 1));
+          }
+        }
+        partials.delete(rec.id);
+        run.state[rec.id] = { state: 'done', step: res.sku ? 'SKU ' + res.sku : 'Published', msg: (res.warnings && res.warnings.length ? res.warnings.length + ' warning' + (res.warnings.length > 1 ? 's' : '') : ''), admin: res.admin };
+        run.done++;
         rec.publishedAt = Date.now(); rec.sku = res.sku || ''; rec.admin = res.admin || '';
         try { await G.designs.put(rec); } catch (e) { /* the product is live either way */ }
         D.picked.delete(rec.id);
       } catch (e) {
-        D.run.state[rec.id] = { state: 'fail', step: 'Stopped', msg: e.message };
-        D.run.failed++;
+        run.state[rec.id] = { state: 'fail', step: 'Stopped', msg: e.message };
+        run.failed++;
       }
-      UI.render();
-    }
-    const r = D.run;
-    toast(r.done + ' published' + (r.failed ? ', ' + r.failed + ' stopped' : ''), r.failed ? 'bad' : 'ok');
-    G.log.add('publish', 'Run of ' + r.order.length + ': ' + r.done + ' published, ' + r.failed + ' stopped');
+      /* give the artwork's memory back before the next design is opened */
+      if (job && job.draft && job.draft.layers) job.draft.layers.forEach((l) => { try { if (l.img && l.img.close) l.img.close(); } catch (e) { } });
+      paint();
+    };
+
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        if (run.stop) return;
+        const i = next++;
+        if (i >= order.length) return;
+        await one(order[i]);
+      }
+    };
+    const workers = [];
+    for (let w = 0; w < Math.min(AT_ONCE, order.length); w++) workers.push(worker());
+    await Promise.all(workers);
+    run.live = false;
+    toast(run.done + ' published' + (run.failed ? ', ' + run.failed + ' stopped' : ''), run.failed ? 'bad' : 'ok');
+    G.log.add('publish', 'Run of ' + run.order.length + ': ' + run.done + ' published, ' + run.failed + ' stopped');
     await load(false);
     UI.render();
   }
@@ -108,21 +151,22 @@
         h('b', { class: st.state === 'fail' ? 'bad' : st.state === 'done' ? 'ok' : '' },
           st.step + (st.msg ? ' · ' + st.msg : '')));
     });
-    const live = r.done + r.failed < r.order.length && !r.stop;
+    const live = !!r.live;
+    const now = r.order.filter((rec) => r.state[rec.id] && r.state[rec.id].state === 'run').length;
     return h('section', { class: 'card stack' },
       h('div', { class: 'secthead' },
-        h('h3', null, live ? 'Publishing ' + (r.at + 1) + ' of ' + r.order.length : 'Run finished'),
+        h('h3', null, live ? (r.stop ? 'Finishing the ' + now + ' in progress' : 'Publishing ' + r.order.length + ' designs, ' + now + ' at a time') : 'Run finished'),
         h('span', { class: 'sub' }, r.done + ' published' + (r.failed ? ' · ' + r.failed + ' stopped' : ''))),
       h('div', { class: 'kv' }, rows),
       live
-        ? h('button', { class: 'btn ghost wide', onclick: () => { D.run.stop = true; toast('Stopping after this one'); UI.render(); } }, 'Stop after this one')
+        ? h('button', { class: 'btn ghost wide', disabled: r.stop, onclick: () => { D.run.stop = true; toast('Stopping after the ones in progress'); UI.render(); } }, r.stop ? 'Stopping' : 'Stop after the ones in progress')
         : h('button', { class: 'btn wide', onclick: () => { D.run = null; UI.render(); } }, 'Close'));
   }
 
   // ----------------------------------------------------------- the grid
   function card(rec) {
     const on = D.picked.has(rec.id);
-    const busy = !!(D.run && D.run.state[rec.id] && D.run.state[rec.id].state === 'run');
+    const busy = !!(D.run && D.run.live && D.run.order.indexOf(rec) > -1);
     const mine = S.T && rec.tplId === S.T.rec.id;
     const tags = [].concat(rec.colors || [], rec.styles || []).slice(0, 3);
     const meta = [rec.views ? rec.views + ' views' : '', mine ? '' : (rec.tplName || ''), when(rec.updatedAt)].filter(Boolean).join(' · ');
@@ -172,7 +216,7 @@
         h('div', { class: 'row wrap', style: { gap: '10px' } },
           h('button', { class: 'btn sm ghost', onclick: () => { D.list.forEach((r) => { if (!S.T || r.tplId === S.T.rec.id) D.picked.add(r.id); }); UI.render(); } }, 'Pick all on this mockup'),
           n ? h('button', { class: 'btn sm ghost', onclick: () => { D.picked.clear(); UI.render(); } }, 'Clear') : null,
-          h('button', { class: 'btn pri', disabled: !n || !!(D.run && D.run.done + D.run.failed < D.run.order.length && !D.run.stop), onclick: publishRun }, 'Publish ' + (n || '') + (n === 1 ? ' design' : ' designs')))));
+          h('button', { class: 'btn pri', disabled: !n || !!(D.run && D.run.live), onclick: publishRun }, 'Publish ' + (n || '') + (n === 1 ? ' design' : ' designs')))));
 
     const grid = h('div', { class: 'grid dgrid' }, D.list.map(card));
     return page('Designs', '',

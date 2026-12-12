@@ -121,14 +121,14 @@
     base() { return (settings.get().apiBase || '').replace(/\/+$/, ''); },
     /* a dropped connection is not an answer, so these are safe to send again */
     retriable(method, path) {
-      return method === 'GET' || /^\/(staged|state|status|products|product\/media$)/.test(path);
+      return method === 'GET' || /^\/(staged|state|status|products|product\/media$|product\/create$|product\/details$|dropbox\/token$)/.test(path);
     },
     async call(method, path, body) {
       const s = settings.get();
       const tries = this.retriable(method, path) ? 3 : 1;
       let r, lastErr = null;
       for (let n = 0; n < tries; n++) {
-        if (n) await new Promise((ok) => setTimeout(ok, 700 * n));
+        if (n) await new Promise((ok) => setTimeout(ok, 1500 * n));
         try {
           r = await fetch(this.base() + '/api/pipeline' + path, {
             method,
@@ -793,10 +793,17 @@
   /* `prior` is the partial result of a run that stopped: its finished steps are
      replayed from what they returned, so a publish continues instead of starting
      over and leaving a half-made product behind. */
-  async function publish(T, draft, views, status, on, prior) {
+  /* `opt` is for runs that publish several designs side by side:
+       drawLock(fn)  draws one design at a time (the canvas work is the browser's, and takes turns anyway)
+       skuLock(fn)   hands out one SKU at a time, so two designs can never get the same number
+       nextSku()     the number to use when this run already knows it; empty lets the server look it up */
+  async function publish(T, draft, views, status, on, prior, opt) {
     const res = prior || { images: [], sku: '', productId: '', admin: '', warnings: [], done: {} };
     if (!res.done) res.done = {};
     res.warnings = [];
+    if (!res.job) res.job = (Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+    const o = opt || {}, one = (fn) => fn();
+    const drawLock = o.drawLock || one, skuLock = o.skuLock || one;
     const step = async (id, fn) => {
       if (res.done[id] != null) return on(id, 'done', res.done[id]);
       on(id, 'run', '');
@@ -817,13 +824,13 @@
         if (!(msg && msg.skip)) res.done[id] = text;
       } catch (e) { on(id, 'fail', e.message); res.warnings.push(id + ': ' + e.message); }
     };
-    await step('render', async () => {
+    await step('render', () => drawLock(async () => {
       res.images = await renderViews(T, draft, views, (a, b) => on('render', 'run', a + ' of ' + b));
       res.rendered = true;
       return res.images.length + ' images, ' + Math.round(res.images.reduce((a, i) => a + i.blob.size, 0) / 1024) + ' KB';
-    });
+    }));
     await step('product', async () => {
-      const j = await api.post('/product/create', { title: draft.title, templateHandle: settings.get().templateHandle });
+      const j = await api.post('/product/create', { title: draft.title, templateHandle: settings.get().templateHandle, job: res.job });
       res.productId = j.productId; res.admin = j.admin; res.variants = j.variants;
       return 'Draft created';
     });
@@ -833,18 +840,22 @@
       res.images.forEach((im, i) => { im.mediaId = j.mediaIds[i]; });
       return j.mediaIds.length + ' images attached';
     });
-    await step('sku', async () => {
-      const j = await api.post('/product/sku', { productId: res.productId });
+    await step('sku', () => skuLock(async () => {
+      const known = o.nextSku ? o.nextSku() : '';
+      let j;
+      try { j = await api.post('/product/sku', known ? { productId: res.productId, sku: known } : { productId: res.productId }); }
+      catch (e) { if (o.skuFailed) o.skuFailed(); throw e; }
       res.sku = j.sku;
+      if (o.skuUsed) o.skuUsed(j.sku);
       return 'SKU ' + j.sku + ' on ' + j.variants.length + ' variants';
-    });
+    }));
     await soft('heroes', async () => {
       const j = await api.post('/product/heroes', { productId: res.productId, views: res.images.filter((i) => i.view.kind !== 'model').map((i) => ({ name: i.view.case + ' ' + i.view.name, mediaId: i.mediaId })) });
       if (!j.mediaReady) res.warnings.push('Shopify was still processing some images');
       return j.heroes + ' case types got their image';
     });
     await soft('print', async () => {
-      const pf = await printFiles(T, draft);
+      const pf = await drawLock(() => printFiles(T, draft));
       res.pf = pf;
       const base = 'GRL_' + res.sku + '_' + safe(draft.title);
       const saved = await api.saveFiles([
