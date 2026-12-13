@@ -4,6 +4,8 @@
 // custom_label_0 lists the collection groups a product belongs to (e.g. ",amore,wild,"), which the
 // per-collection product sets filter on.
 const { graphqlRequest } = require('./shopify');
+const axios = require('axios');
+let sharp = null; try { sharp = require('sharp'); } catch (_) {}
 
 const STORE = 'https://www.grlhood.in';
 const TOUGH = /double armou?red/i;
@@ -41,27 +43,41 @@ const csvCell = (v) => {
 };
 const money = (v) => (Number(v) || 0).toFixed(2) + ' INR';
 
+// collection group -> its banner picture (custom.banner, else the collection image); the small card on ad images
+let banners = {};
+// a product in several groups shows the first of these on its card
+const CARD_ORDER = ['amore', 'wild', 'gulzaar', 'polka', 'patterns'];
+
 async function groupsByProduct() {
   const d = await gql('{shop{metafield(namespace:"custom",key:"grl_collection_links"){value}}}');
   let links = {};
   try { links = JSON.parse((d.shop.metafield || {}).value || '{}'); } catch (_) {}
   const map = {};
+  const nb = {};
   for (const [name, handle] of Object.entries(links)) {
     const key = groupKey(name);
     let cursor = null;
     for (;;) {
-      const r = await gql('query($h:String!,$c:String){collectionByHandle(handle:$h){products(first:100,after:$c){pageInfo{hasNextPage endCursor} nodes{id}}}}', { h: handle, c: cursor });
+      const r = await gql('query($h:String!,$c:String){collectionByHandle(handle:$h){image{url} banner:metafield(namespace:"custom",key:"banner"){reference{... on MediaImage{image{url}}}} products(first:100,after:$c){pageInfo{hasNextPage endCursor} nodes{id}}}}', { h: handle, c: cursor });
       const c = r.collectionByHandle;
       if (!c) break;
+      const b = (c.banner && c.banner.reference && c.banner.reference.image && c.banner.reference.image.url) || (c.image && c.image.url);
+      if (b && !nb[key]) nb[key] = b;
       for (const p of c.products.nodes) (map[p.id] = map[p.id] || new Set()).add(key);
       if (!c.products.pageInfo.hasNextPage) break;
       cursor = c.products.pageInfo.endCursor;
     }
   }
+  banners = nb;
   return map;
 }
 
-async function buildFeed() {
+function cardGroup(g) {
+  for (const k of CARD_ORDER) if (g.includes(k) && banners[k]) return k;
+  return '';
+}
+
+async function buildFeed(base) {
   const groups = await groupsByProduct();
   const rows = [['id', 'item_group_id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link',
     'image_link', 'additional_image_link', 'brand', 'product_type', 'custom_label_0', 'custom_label_1']];
@@ -94,7 +110,7 @@ async function buildFeed() {
         v.availableForSale === false ? 'out of stock' : 'in stock', 'new',
         money(cmp > price ? cmp : price), cmp > price ? money(price) : '',
         `${STORE}/products/${p.handle}?variant=${vid}`,
-        jpgSquare(imgs[0]), imgs.slice(1).map(jpgSquare).join(','),
+        cardImage(base, jpgSquare(imgs[0]), cardGroup(g)), imgs.slice(1).map(jpgSquare).join(','),
         'GRLHOOD', 'Phone Cases > Tough Case', g.length ? ',' + g.join(',') + ',' : '', 'tough',
       ]);
     }
@@ -104,11 +120,57 @@ async function buildFeed() {
   return rows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n';
 }
 
+// the first ad image: the product mockup with a small collection-banner card in its top-left corner
+function cardImage(base, src, g) {
+  if (!g || !base || !sharp) return src;
+  return `${base}/api/ads/card.jpg?g=${g}&src=${encodeURIComponent(src)}`;
+}
+
+const SIZE = 1080, CW = 216, CH = 270, PAD = 40, R = 20, EDGE = 5;
+const cardCache = new Map();
+async function fetchBuf(url) {
+  const r = await axios.get(url, { responseType: 'arraybuffer', timeout: 20000 });
+  return Buffer.from(r.data);
+}
+async function renderCard(src, g) {
+  const key = g + '|' + src;
+  if (cardCache.has(key)) return cardCache.get(key);
+  const [prod, ban] = await Promise.all([fetchBuf(src), fetchBuf(banners[g].split('?')[0] + '?width=' + CW * 2)]);
+  const mask = Buffer.from(`<svg width="${CW}" height="${CH}"><rect width="${CW}" height="${CH}" rx="${R - EDGE}" ry="${R - EDGE}"/></svg>`);
+  const thumb = await sharp(ban).resize(CW - EDGE * 2, CH - EDGE * 2, { fit: 'cover' })
+    .composite([{ input: await sharp(mask).resize(CW - EDGE * 2, CH - EDGE * 2).png().toBuffer(), blend: 'dest-in' }]).png().toBuffer();
+  const frame = Buffer.from(`<svg width="${CW + 40}" height="${CH + 40}"><defs><filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="9"/></filter></defs>`
+    + `<rect x="20" y="24" width="${CW}" height="${CH}" rx="${R}" ry="${R}" fill="rgba(0,0,0,.16)" filter="url(#s)"/>`
+    + `<rect x="20" y="20" width="${CW}" height="${CH}" rx="${R}" ry="${R}" fill="#fff"/></svg>`);
+  const out = await sharp(prod).resize(SIZE, SIZE, { fit: 'contain', background: '#ffffff' }).flatten({ background: '#ffffff' })
+    .composite([{ input: await sharp(frame).png().toBuffer(), left: PAD - 20, top: PAD - 20 }, { input: thumb, left: PAD + EDGE, top: PAD + EDGE }])
+    .jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+  if (cardCache.size > 400) cardCache.clear();
+  cardCache.set(key, out);
+  return out;
+}
+
 function mountMetaFeed(app) {
+  app.get('/api/ads/card.jpg', async (req, res) => {
+    try {
+      const src = String(req.query.src || ''), g = String(req.query.g || '');
+      if (!/^https:\/\/cdn\.shopify\.com\//.test(src) || !CARD_ORDER.includes(g)) return res.status(400).send('bad request');
+      if (!banners[g]) await groupsByProduct();
+      if (!banners[g] || !sharp) return res.redirect(302, src);
+      const buf = await renderCard(src, g);
+      res.set('Content-Type', 'image/jpeg');
+      res.set('Cache-Control', 'public, max-age=86400, s-maxage=604800');
+      res.send(buf);
+    } catch (e) {
+      res.status(500).type('text/plain').send('card error: ' + String((e && e.message) || e).slice(0, 200));
+    }
+  });
+
   app.get('/api/ads/meta-feed.csv', async (req, res) => {
     try {
       if (!cache.csv || Date.now() - cache.at > CACHE_MS || req.query.fresh === '1') {
-        cache = { at: Date.now(), csv: await buildFeed() };
+        const base = 'https://' + (req.get('x-forwarded-host') || req.get('host'));
+        cache = { at: Date.now(), csv: await buildFeed(base) };
       }
       res.set('Content-Type', 'text/csv; charset=utf-8');
       res.set('Cache-Control', 'public, max-age=900');
