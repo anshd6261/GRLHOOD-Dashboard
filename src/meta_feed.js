@@ -1,5 +1,6 @@
 // Meta (Facebook / Instagram) catalogue feed for catalogue ads.
-// Per product: one Tough Case item ("Double Armoured", iPhone 17 Pro mockup first, then the iPhone Duo mockups;
+// Per product: one Tough Case item ("Double Armoured", iPhone 17 Pro and iPhone Duo mockups; the main photo
+// alternates 17 Pro / Duo down the best-seller list, since carousel cards show only the main photo;
 // clear-collection products use their clear variant) and one Slim Snap Case item shown with the Snap photos only.
 // GET /api/ads/meta-feed.csv  — Meta fetches it on a schedule, so new products join the ads by themselves.
 // custom_label_0: collection groups (e.g. ",amore,wild,"); custom_label_1: tough | clear | snap;
@@ -157,7 +158,22 @@ async function buildFeed() {
   }
   // best sellers first, so catalogue sets and the feed read in best-seller order
   out.sort((a, b) => a.rank - b.rank || a.kindOrder - b.kindOrder);
-  for (const o of out) rows.push(o.row);
+  // Carousel cards show only each item's main photo, so the Tough Cases take turns in best-seller order:
+  // iPhone 17 Pro mockup, then iPhone Duo mockup, then 17 Pro... (the other mockups stay as extra photos)
+  let n = 0;
+  for (const o of out) {
+    if (o.row[14] === 'tough') {
+      const extra = o.row[10] ? o.row[10].split(',') : [];
+      const duo = extra.findIndex((u) => /MODEL_DUO/i.test(u));
+      if (n++ % 2 === 1 && duo >= 0) {
+        const main = o.row[9];
+        o.row[9] = extra[duo];
+        extra[duo] = main;
+        o.row[10] = extra.join(',');
+      }
+    }
+    rows.push(o.row);
+  }
   return rows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n';
 }
 
