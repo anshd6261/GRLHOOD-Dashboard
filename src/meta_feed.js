@@ -109,11 +109,11 @@ async function buildFeed() {
     'image_link', 'additional_image_link', 'brand', 'product_type', 'custom_label_0', 'custom_label_1', 'custom_label_2', 'custom_label_3']];
   let cursor = null;
   for (;;) {
-    const r = await gql(`query($c:String){products(first:15,after:$c,query:"status:active"){pageInfo{hasNextPage endCursor}
+    const r = await gql(`query($c:String){products(first:8,after:$c,query:"status:active"){pageInfo{hasNextPage endCursor}
       nodes{id title handle description productType
         variants(first:10){nodes{id title price compareAtPrice availableForSale image{url} selectedOptions{name value}}}
         featuredMedia{... on MediaImage{image{url}}}
-        media(first:50){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
+        media(first:120){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
       p.title = niceTitle(p.title);
       let v = p.variants.nodes.find((x) => TOUGH.test(x.title));
