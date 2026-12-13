@@ -1,12 +1,15 @@
-// Meta (Facebook / Instagram) catalogue feed for catalogue ads: one item per product, Tough Case
-// ("Double Armoured") only (clear-collection products, which sell only a clear case, use that variant), shown with the iPhone 17 Pro mockup first and the iPhone Duo mockups after it.
+// Meta (Facebook / Instagram) catalogue feed for catalogue ads.
+// Per product: one Tough Case item ("Double Armoured", iPhone 17 Pro mockup first, then the iPhone Duo mockups;
+// clear-collection products use their clear variant) and one Slim Snap Case item shown with the Snap photos only.
 // GET /api/ads/meta-feed.csv  — Meta fetches it on a schedule, so new products join the ads by themselves.
-// custom_label_0 lists the collection groups a product belongs to (e.g. ",amore,wild,"), which the
-// per-collection product sets filter on.
+// custom_label_0: collection groups (e.g. ",amore,wild,"); custom_label_1: tough | clear | snap;
+// custom_label_2: bestseller (top 20) | popular (top 60) | other; custom_label_3: best-seller rank (0001 = best).
+// Rows come out in best-seller order.
 const { graphqlRequest } = require('./shopify');
 
 const STORE = 'https://www.grlhood.in';
 const TOUGH = /double armou?red/i;
+const SNAP = /snap/i; // "Slim Snap Case": its own catalogue item, shown with the Snap photos only
 const CLEAR = /clear/i; // clear-collection products sell only a "Silicone Clear Case" variant
 const MODEL_ORDER = ['17p-18p', 'duo-1', 'duo-2'];
 const CACHE_MS = 30 * 60 * 1000;
@@ -62,15 +65,47 @@ async function groupsByProduct() {
   return map;
 }
 
+// Shopify's best-selling order of the "all" collection: product id -> rank (1 = best seller)
+async function bestRanks() {
+  const rank = {};
+  let cursor = null, n = 0;
+  for (;;) {
+    const r = await gql('query($c:String){collectionByHandle(handle:"all"){products(first:250,after:$c,sortKey:BEST_SELLING){pageInfo{hasNextPage endCursor} nodes{id}}}}', { c: cursor });
+    const c = r.collectionByHandle;
+    if (!c) break;
+    for (const p of c.products.nodes) if (!rank[p.id]) rank[p.id] = ++n;
+    if (!c.products.pageInfo.hasNextPage) break;
+    cursor = c.products.pageInfo.endCursor;
+  }
+  return rank;
+}
+
+// the gallery photos of one variant: from its own photo up to the next variant's photo or the first phone-model photo
+function variantPhotos(p, v) {
+  const media = p.media.nodes.filter((m) => m.image);
+  const key = (u) => String(u || '').split('?')[0];
+  const start = v.image ? media.findIndex((m) => key(m.image.url) === key(v.image.url)) : -1;
+  if (start < 0) return v.image ? [v.image.url] : [];
+  const heroes = new Set(p.variants.nodes.filter((x) => x.image && x.id !== v.id).map((x) => key(x.image.url)));
+  const out = [];
+  for (let i = start; i < media.length && out.length < 10; i++) {
+    if (i > start && (heroes.has(key(media[i].image.url)) || /\[grl-model:/i.test(media[i].alt || ''))) break;
+    out.push(media[i].image.url);
+  }
+  return out;
+}
+
 async function buildFeed() {
   const groups = await groupsByProduct();
+  const ranks = await bestRanks();
+  const out = [];
   const rows = [['id', 'item_group_id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link',
-    'image_link', 'additional_image_link', 'brand', 'product_type', 'custom_label_0', 'custom_label_1']];
+    'image_link', 'additional_image_link', 'brand', 'product_type', 'custom_label_0', 'custom_label_1', 'custom_label_2', 'custom_label_3']];
   let cursor = null;
   for (;;) {
     const r = await gql(`query($c:String){products(first:15,after:$c,query:"status:active"){pageInfo{hasNextPage endCursor}
       nodes{id title handle description productType
-        variants(first:10){nodes{id title price compareAtPrice availableForSale}}
+        variants(first:10){nodes{id title price compareAtPrice availableForSale image{url}}}
         featuredMedia{... on MediaImage{image{url}}}
         media(first:50){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
@@ -86,26 +121,36 @@ async function buildFeed() {
       const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
       if (!imgs.length && p.featuredMedia && p.featuredMedia.image) imgs.push(p.featuredMedia.image.url);
       if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !imgs.includes(m.image.url)) imgs.push(m.image.url);
-      const kind = clear ? 'Clear Case' : 'Tough Case';
-      if (!imgs.length) continue;
-      const vid = v.id.split('/').pop();
-      const pid = p.id.split('/').pop();
-      const price = Number(v.price) || 0;
-      const cmp = Number(v.compareAtPrice) || 0;
+      const rank = ranks[p.id] || 9999;
       const g = groups[p.id] ? [...groups[p.id]].sort() : [];
-      const desc = (p.description || '').trim() || (clear ? `${p.title} Clear Case by GRLHOOD®. Slim, see-through silicone for iPhone.` : `${p.title} Tough Case by GRLHOOD®. Shockproof double-layer protection for iPhone.`);
-      rows.push([
-        vid, pid, `${p.title} ${kind}`, desc.slice(0, 4900),
-        v.availableForSale === false ? 'out of stock' : 'in stock', 'new',
-        money(cmp > price ? cmp : price), cmp > price ? money(price) : '',
-        `${STORE}/products/${p.handle}?variant=${vid}`,
-        jpgSquare(imgs[0]), imgs.slice(1).map(jpgSquare).join(','),
-        'GRLHOOD', `Phone Cases > ${kind}`, g.length ? ',' + g.join(',') + ',' : '', clear ? 'clear' : 'tough',
-      ]);
+      const item = (v, kind, label, imgs, fallback) => {
+        if (!imgs.length) return;
+        const vid = v.id.split('/').pop();
+        const price = Number(v.price) || 0;
+        const cmp = Number(v.compareAtPrice) || 0;
+        const desc = (p.description || '').trim() || fallback;
+        out.push({ rank, kindOrder: label === 'snap' ? 1 : 0, row: [
+          vid, p.id.split('/').pop(), `${p.title} ${kind}`, desc.slice(0, 4900),
+          v.availableForSale === false ? 'out of stock' : 'in stock', 'new',
+          money(cmp > price ? cmp : price), cmp > price ? money(price) : '',
+          `${STORE}/products/${p.handle}?variant=${vid}`,
+          jpgSquare(imgs[0]), imgs.slice(1).map(jpgSquare).join(','),
+          'GRLHOOD', `Phone Cases > ${kind}`, g.length ? ',' + g.join(',') + ',' : '', label,
+          rank <= 20 ? 'bestseller' : rank <= 60 ? 'popular' : 'other', String(rank).padStart(4, '0'),
+        ] });
+      };
+      item(v, clear ? 'Clear Case' : 'Tough Case', clear ? 'clear' : 'tough', imgs, clear
+        ? `${p.title} Clear Case by GRLHOOD®. Slim, see-through silicone for iPhone.`
+        : `${p.title} Tough Case by GRLHOOD®. Shockproof double-layer protection for iPhone.`);
+      const snap = p.variants.nodes.find((x) => SNAP.test(x.title));
+      if (snap) item(snap, 'Slim Snap Case', 'snap', variantPhotos(p, snap), `${p.title} Slim Snap Case by GRLHOOD®. Thin, light snap-on case for iPhone.`);
     }
     if (!r.products.pageInfo.hasNextPage) break;
     cursor = r.products.pageInfo.endCursor;
   }
+  // best sellers first, so catalogue sets and the feed read in best-seller order
+  out.sort((a, b) => a.rank - b.rank || a.kindOrder - b.kindOrder);
+  for (const o of out) rows.push(o.row);
   return rows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n';
 }
 
