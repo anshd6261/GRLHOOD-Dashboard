@@ -615,7 +615,7 @@
     const drawPreview = () => {
       const v = views.filter((x) => x.id === C.pv)[0];
       if (!v) return;
-      paint(pv, E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: Math.min(1, 560 / T.tpl.W) }));
+      paint(pv, E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: G.pvScale(T, 560) }));
     };
     const ctl = {};
     const sync = () => {
@@ -870,7 +870,7 @@
       const stepFn = () => {
         if (mine !== gen || i >= cards.length) return;
         const c = cards[i++];
-        try { paint(c.cv, E.render(T.tpl, G.viewState(T, c.v, { slots, bg: C.bg, device: C.device, cache }), { scale: 320 / T.tpl.W })); } catch (e) { console.error(e); }
+        try { paint(c.cv, E.render(T.tpl, G.viewState(T, c.v, { slots, bg: C.bg, device: C.device, cache }), { scale: G.pvScale(T, 320) })); } catch (e) { console.error(e); }
         setTimeout(stepFn, 0);
       };
       setTimeout(stepFn, 0);
@@ -899,7 +899,7 @@
     const renderRaw = () => {
       const v = views.filter((x) => x.id === C.pv)[0];
       if (!v) return;
-      raw = E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: Math.min(1, 620 / T.tpl.W) });
+      raw = E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: G.pvScale(T, 620) });
       paint(before, raw);
       apply();
     };
@@ -1077,7 +1077,7 @@
     const views = G.previewOrder(chosen(T)), first = views[0];
     const cv = h('canvas', { width: 8, height: 10 });
     if (first) setTimeout(() => {
-      let c = E.render(T.tpl, G.viewState(T, first, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: 360 / T.tpl.W });
+      let c = E.render(T.tpl, G.viewState(T, first, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: G.pvScale(T, 360) });
       if (E.adjOn(C.finalAdj)) c = E.adjustCanvas(c, C.finalAdj);
       paint(cv, c);
     }, 0);

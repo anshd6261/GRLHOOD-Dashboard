@@ -355,7 +355,7 @@
           const d = { layers: [L], place: { [key]: { grlmark: G.markPlace(size, img, m) } }, slotBg: {}, bg: '#ffffff', device: '', rev: Date.now() };
           const v = G.previewOrder(G.sortedViews(T.rig, true))[0];
           if (!v) return;
-          const out = E.render(T.tpl, G.viewState(T, v, { slots: G.slotCanvases(T, d, 1), bg: '#ffffff', device: '' }), { scale: Math.min(1, 420 / T.tpl.W) });
+          const out = E.render(T.tpl, G.viewState(T, v, { slots: G.slotCanvases(T, d, 1), bg: '#ffffff', device: '' }), { scale: G.pvScale(T, 420) });
           paint(cv, out);
         } catch (e) { /* the mark file or the mockup is not there yet */ }
       }

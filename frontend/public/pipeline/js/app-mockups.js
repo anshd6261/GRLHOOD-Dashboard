@@ -171,7 +171,7 @@
   // ------------------------------------------------------------- views
   function viewCard(T, v, jobs) {
     const cv = h('canvas', { width: 8, height: 10 });
-    jobs.push(() => paint(cv, E.render(T.tpl, G.viewState(T, v, { slots: G.placeholderSlots(T) }), { scale: 320 / T.tpl.W })));
+    jobs.push(() => paint(cv, E.render(T.tpl, G.viewState(T, v, { slots: G.placeholderSlots(T) }), { scale: G.pvScale(T, 320) })));
     const badge = h('span', { class: 'badge' });
     const fid = T.rig.fidelity && T.rig.fidelity[v.id];
     const keyRow = h('div');
@@ -244,7 +244,7 @@
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         const b = base();
-        paint(cv, E.render(tpl, { vis: M.vis, moved: b.moved || {}, look: b.look || {}, slots: G.placeholderSlots(T), colors: {} }, { scale: Math.min(1, 620 / tpl.W) }));
+        paint(cv, E.render(tpl, { vis: M.vis, moved: b.moved || {}, look: b.look || {}, slots: G.placeholderSlots(T), colors: {} }, { scale: G.pvScale({ tpl }, 620) }));
       });
     };
     const tree = h('div', { class: 'tree' });

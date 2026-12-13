@@ -437,12 +437,27 @@
     const colors = {};
     if (o.bg) rig.bg.layers.forEach((id) => { colors[id] = o.bg; });
     const slots = view.kind === 'model' ? nudgedSlots(T, o.slots || {}) : (o.slots || {});
-    return { vis, moved: view.moved || {}, look: view.look || {}, slots, colors, cache: o.cache || null };
+    /* model mockups get a 24 px bleed so the print reaches the case edge (see bleedCanvas) */
+    return { vis, moved: view.moved || {}, look: view.look || {}, slots, colors, cache: o.cache || null, bleed: view.kind === 'model' ? 24 : 0, emboss: isFirstMagSafe(T, view) ? 'magsafe' : '' };
+  }
+  /* preview scale: a preview shown cssW px wide is drawn at the screen's pixel density (up to 2x),
+     so it is sharp on a Retina screen; never above the mockup's own size */
+  function pvScale(T, cssW) {
+    const dpr = Math.min(2, Math.max(1, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
+    return Math.min(1, cssW * dpr / T.tpl.W);
+  }
+  /* the first picture of the MagSafe case gets the moulded ring (see GRLEngine embossMagSafe) */
+  function isFirstMagSafe(T, view) {
+    if (view.kind === 'model' || view.case !== 'MagSafe Armoured') return false;
+    const ms = T.rig.views.filter((v) => v.on && v.kind !== 'model' && v.case === 'MagSafe Armoured');
+    if (!ms.length) return false;
+    const first = ms.reduce((a, b) => (b.num < a.num ? b : a));
+    return first.id === view.id;
   }
   /* The phone-model mockups sit the design a little left of the case. In Photoshop the fix is
      moving the design 40 px right inside the smart object (Shift+Right x4 in the 2000 px print),
      so model views get the print shifted that much; the main, Glass and Snap views are left alone.
-     The strip uncovered on the left repeats the print's edge, so nothing turns see-through. */
+     The strip uncovered on the left is the print's edge mirrored, so nothing turns see-through. */
   const MODEL_PRINT_NUDGE = 40;
   const NUDGED = new WeakMap();
   function nudgedSlots(T, slots) {
@@ -457,7 +472,9 @@
       const n = document.createElement('canvas'); n.width = c.width; n.height = c.height;
       const x = n.getContext('2d');
       x.drawImage(c, dx, 0);
-      if (dx > 0) x.drawImage(c, 0, 0, 1, c.height, 0, 0, dx, c.height);
+      /* the uncovered strip gets the print's own first columns mirrored, so a pattern carries on
+         without a seam (repeating one edge column smeared stripes into short bars) */
+      if (dx > 0) { x.save(); x.translate(dx, 0); x.scale(-1, 1); x.drawImage(c, 0, 0, dx, c.height, 0, 0, dx, c.height); x.restore(); }
       n._v = (c._v == null ? 0 : c._v) + ':n' + dx;
       NUDGED.set(c, { v: c._v, c: n });
       out[k] = n;
@@ -597,11 +614,16 @@
       await Promise.all(paths.map(async (p) => {
         const b = await idb.get('images', id + '/' + p);
         if (b) { try { tpl.images.set(p, await createImageBitmap(b)); } catch (e) { } }
+        /* a displacement map the saved mockup is missing (13/14/15 came after the package)
+           is taken from the maps shipped with the pipeline */
+        else if (/^dmap\/[\w-]+\.png$/.test(p)) {
+          try { const r = await fetch(p.replace('dmap/', 'dmaps/')); if (r.ok) tpl.images.set(p, await createImageBitmap(await r.blob())); } catch (e) { }
+        }
       }));
       return { rec, rig: rec.rig, tpl };
     },
     async thumb(T, view, width) {
-      const scale = (width || 300) / T.tpl.W;
+      const scale = pvScale(T, width || 300);
       const c = E.render(T.tpl, viewState(T, view, { slots: placeholderSlots(T) }), { scale });
       return c;
     }
@@ -985,6 +1007,6 @@
 
   Object.assign(G, {
     uid, safe, norm, pad2, wrapBin, unwrapBin, CASES, caseRank, caseOf, viewNum, settings, log, idb, api, lib, designs, cloud, STEPS,
-    slimResult, autoRig, detectModelViews, previewOrder, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
+    slimResult, autoRig, detectModelViews, previewOrder, mergeAddon, gatherPackage, modelKeyOf, MODEL_GROUPS, MAIN_MOCKUP_MODELS, LIVE_MODEL_GROUPS, sortedViews, viewState, placeholderSlots, slotKeys, renderSlotKeys, pvScale, placeKey, slotCanvases, slotItems, markImage, tintMark, markPlace, renderViews, printFiles, publish, addModelImages, replaceModelImages, dropboxFindPrint, dropboxDownload, fileBase, altFor
   });
 })(window);

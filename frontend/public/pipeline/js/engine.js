@@ -455,6 +455,18 @@
     ctxOf(res).putImageData(out, 0, 0);
     return res;
   }
+  function bleedCanvas(buf, pad) {
+    const W = buf.width, H = buf.height, x = ctxOf(buf);
+    x.globalCompositeOperation = 'destination-over';
+    for (let s = 1; s < pad * 2; s *= 2) {
+      const step = Math.min(s, pad), snap = mk(W, H);
+      ctxOf(snap).drawImage(buf, 0, 0);
+      x.drawImage(snap, 0, -step); x.drawImage(snap, 0, step); x.drawImage(snap, -step, 0); x.drawImage(snap, step, 0);
+      if (s >= pad) break;
+    }
+    x.globalCompositeOperation = 'source-over';
+    return buf;
+  }
   function quadOf(tpl, L, moved) {
     let q = null;
     if (L.so) q = (L.so.nonAffine && L.so.nonAffine.length === 8) ? L.so.nonAffine : L.so.transform;
@@ -979,12 +991,51 @@
       tpl, scale, W, H,
       vis: state.vis || {}, moved: state.moved || {}, look: state.look || {},
       slots: state.slots || {}, colors: state.colors || {},
-      cache: state.cache || null, noFilters: !!state.noFilters, stats: { layers: 0, skipped: [], noMap: [] }
+      cache: state.cache || null, noFilters: !!state.noFilters, bleed: state.bleed || 0, stats: { layers: 0, skipped: [], noMap: [], slotBoxes: [] }
     };
     const out = mk(W, H);
     renderList(tpl.root, out, env);
+    if (state.emboss === 'magsafe') embossMagSafe(out, env.stats.slotBoxes, scale);
     out.stats = env.stats;
     return out;
+  }
+  /* A MagSafe case has the magnet ring and its alignment bar moulded in, so the print sits on a
+     slight bump. Drawn over the finished view: the ring (54 mm across on a ~71 mm wide case, about
+     a 3 mm band) and the bar under it, lit from the top left like the mockups. Kept subtle. */
+  function embossMagSafe(out, boxes, scale) {
+    let best = null, area = 0;
+    for (const b of boxes) { const a = (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]); if (a > area) { area = a; best = b.box; } }
+    if (!best) return;
+    const s = scale, bw = (best[2] - best[0]) * s, bh = (best[3] - best[1]) * s;
+    const cx = (best[0] + best[2]) / 2 * s, cy = best[1] * s + bh * 0.5;
+    const rO = bw * 0.385, band = bw * 0.042, rI = rO - band;
+    const pw = band * 1.05, ph = bw * 0.135, py = cy + rO + bw * 0.05;
+    const W = out.width, H = out.height;
+    const shape = mk(W, H), sx = ctxOf(shape);
+    sx.fillStyle = '#000';
+    sx.beginPath(); sx.arc(cx, cy, rO, 0, Math.PI * 2); sx.arc(cx, cy, rI, 0, Math.PI * 2, true); sx.fill('evenodd');
+    const rr = pw / 2;
+    sx.beginPath(); sx.moveTo(cx - pw / 2 + rr, py); sx.arcTo(cx + pw / 2, py, cx + pw / 2, py + ph, rr); sx.arcTo(cx + pw / 2, py + ph, cx - pw / 2, py + ph, rr);
+    sx.arcTo(cx - pw / 2, py + ph, cx - pw / 2, py, rr); sx.arcTo(cx - pw / 2, py, cx + pw / 2, py, rr); sx.closePath(); sx.fill();
+    const d = Math.max(1, band * 0.32), blur = Math.max(0.6, band * 0.22);
+    /* edge light: the shape minus itself moved down-right = the rims facing the light */
+    const lit = (dx, dy, color) => {
+      const c = mk(W, H), x = ctxOf(c);
+      x.drawImage(shape, 0, 0); x.globalCompositeOperation = 'destination-out'; x.drawImage(shape, dx, dy);
+      x.globalCompositeOperation = 'source-in'; x.fillStyle = color; x.fillRect(0, 0, W, H);
+      const b = mk(W, H), y = ctxOf(b); if ('filter' in y) y.filter = 'blur(' + blur.toFixed(2) + 'px)'; y.drawImage(c, 0, 0); return b;
+    };
+    const hi = lit(d, d, '#fff'), sh = lit(-d, -d, '#000');
+    const o = ctxOf(out);
+    /* only on the case: everything is drawn where the view already has paint */
+    const clip = (c) => { const x = ctxOf(c); x.globalCompositeOperation = 'destination-in'; x.drawImage(out, 0, 0); return c; };
+    o.save();
+    o.globalCompositeOperation = 'soft-light'; o.globalAlpha = 0.55; o.drawImage(clip(hi), 0, 0);
+    o.globalCompositeOperation = 'multiply'; o.globalAlpha = 0.30; o.drawImage(clip(sh), 0, 0);
+    /* the raised face catches a touch more light */
+    const face = mk(W, H), fx = ctxOf(face); fx.drawImage(shape, 0, 0); fx.globalCompositeOperation = 'source-in'; fx.fillStyle = '#fff'; fx.fillRect(0, 0, W, H);
+    o.globalCompositeOperation = 'soft-light'; o.globalAlpha = 0.10; o.drawImage(clip(face), 0, 0);
+    o.restore();
   }
   function visible(env, L) {
     const v = env.vis[L.id];
@@ -1023,11 +1074,18 @@
     const slot = L.so && L.so.key && env.slots[L.so.key];
     const override = env.colors[L.id];
     if (slot) {
-      const ck = env.cache ? 'slot:' + L.id + ':' + scale + ':' + (slot._v || 0) + ':' + ox + ',' + oy + ':' + (override || '') : null;
+      { const q = quadOf(tpl, L, mv), mb = L.maskBounds;
+        const bx = mb ? mb : [Math.min(q[0], q[6]), Math.min(q[1], q[3]), Math.max(q[2], q[4]), Math.max(q[5], q[7])];
+        env.stats.slotBoxes.push({ id: L.id, key: L.so.key, box: bx.slice(), mv: mv ? mv.slice() : null }); }
+      const ck = env.cache ? 'slot:' + L.id + ':' + scale + ':' + (env.bleed || 0) + ':' + (slot._v || 0) + ':' + ox + ',' + oy + ':' + (override || '') : null;
       if (ck && env.cache.has(ck)) return env.cache.get(ck);
       let buf = mk(W, H);
       const quad = quadOf(tpl, L, mv).map((v) => v * scale);
       drawPlaced(ctxOf(buf), slot, L, quad, scale >= 1);
+      /* bleed: some model mockups place the print a few px inside the case edge (17 Pro top,
+         Duo left), so the grey case showed there. The print's own edge pixels are repeated
+         outward (as Photoshop's "repeat edge pixels"); the case mask / clip trims the excess. */
+      if (env.bleed && (L.clip || L.mask || L.vmask)) buf = bleedCanvas(buf, Math.max(2, Math.round(env.bleed * scale)));
       const dsp = L.so.displace, dmap = dsp && dsp.enabled !== false && !env.noFilters ? tpl.img(dsp.map) : null;
       if (dmap) buf = displaceCanvas(buf, dmap, dsp, quad, scale);
       else if (dsp && dsp.enabled !== false && !env.noFilters && env.stats.noMap.indexOf(L.id) < 0) env.stats.noMap.push(L.id);
