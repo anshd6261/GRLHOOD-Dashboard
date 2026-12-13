@@ -140,11 +140,32 @@ KEYS.forEach((k) => {
     VIEWS[k] = {
         w: f.w, h: f.h, ku: f.u[0] || 1.7, kv: f.v[1] || 1.25,
         u: [r(f.u[0]), r(f.u[1]), r(f.u[2] - f.u[0] * nx)], v: [r(f.v[0]), r(f.v[1]), r(f.v[2] - f.v[0] * nx)],
-        bb: BBOX[k] || [0, 0, 1, 1]
+        bb: BBOX[k] || [0, 0, 1, 1],
+        /* version of the case lighting, so the light pictures below can be cached for good */
+        lv: crypto.createHash('md5').update(file(k, 'base.webp')).update(file(k, 'gain.webp')).digest('hex').slice(0, 10)
     };
 });
 /* the case's outline, small and soft: lets the Creator keep a moving sticker inside the case */
 function mask(key) { return FITS[String(key)] ? file(String(key), 'mask.webp') : null; }
+
+/* the case in black and in white (no design): the Case Creator mixes any colour from these two.
+   They never change for a given lighting version, so they are drawn once and cached by the CDN. */
+const LIGHT = new Map();
+function light(key, white) {
+    key = String(key || '');
+    if (!FITS[key]) return null;
+    const id = key + (white ? 'w' : 'b');
+    if (LIGHT.has(id)) return LIGHT.get(id);
+    const p = (async () => {
+        const { W, H, base, gain } = await viewData(key, 0, true);
+        const out = Buffer.allocUnsafe(W * H * 3);
+        for (let j = 0, n = W * H * 3; j < n; j++) { const v = base[j] + (white ? gain[j] : 0); out[j] = v > 255 ? 255 : v; }
+        return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: 86, effort: 3 }).toBuffer();
+    })();
+    p.catch(() => LIGHT.delete(id));
+    LIGHT.set(id, p);
+    return p;
+}
 
 function newArtId() { return crypto.randomBytes(9).toString('hex'); }
 /* unpack a few views ahead of the first picture, so the shopper never waits on a cold start */
@@ -154,4 +175,4 @@ async function warm(keys) {
     return ks;
 }
 
-module.exports = { render, VIEWS, newArtId, warm, mask };
+module.exports = { render, VIEWS, newArtId, warm, mask, light };

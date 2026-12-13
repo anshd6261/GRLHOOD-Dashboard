@@ -193,6 +193,16 @@ function mountCustomCase(app) {
         if (!m) return res.status(404).json({ ok: false });
         res.set('Cache-Control', 'public, max-age=86400'); res.type('image/webp').send(m);
     });
+    r.get('/light', async (req, res) => {
+        try {
+            const p = ccRender.light(String(req.query.k || '').slice(0, 3), req.query.c === '1');
+            if (!p) return res.status(404).json({ ok: false });
+            const img = await p;
+            /* the URL carries the lighting version, so the CDN may keep it for a year */
+            res.set('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+            res.type('image/webp').send(img);
+        } catch (e) { res.status(500).json({ ok: false }); }
+    });
     r.get('/warm', async (req, res) => {
         res.set('Cache-Control', 'no-store');
         try { res.json({ ok: true, warm: await ccRender.warm(String(req.query.k || '').split(',')) }); }
