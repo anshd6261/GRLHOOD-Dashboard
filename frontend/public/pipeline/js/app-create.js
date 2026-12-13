@@ -294,7 +294,43 @@
       status: d.status || 'DRAFT'
     };
   }
-  UI.creator = { save: saveDesign, open: openDesign, job: jobOf, currentId: () => C.savedId, busy: () => C.running };
+  /* A case finished in the Designer tab becomes a saved design like any other: its print is one
+     layer and the GRL mark rides on top with the Designer's own settings, so it can still be
+     opened and changed here. The editor's own work is put back untouched afterwards. */
+  async function importFlat(o) {
+    const T = S.T;
+    if (!T) throw new Error('Load a mockup first');
+    const keep = C, keepMark = pool.get(MARK_ID);
+    try {
+      C = fresh(); C.step = 1; C.savedId = o.id || '';
+      C.title = String(o.title || '').trim();
+      C.colors = (o.colors || []).slice(); C.styles = (o.styles || []).slice(); C.groups = (o.groups || []).slice();
+      if (o.status) C.status = o.status;
+      const bmp = await createImageBitmap(o.print);
+      const L = { id: 'L' + (++uid), img: bmp, name: C.title || 'Design', on: true, opacity: 1, blend: 'normal', adj: defAdj() };
+      pool.set(L.id, bmp); C.layers.push(L);
+      const m = o.mark;
+      if (m && m.on) {
+        const img = G.tintMark(await G.markImage(), m.color);
+        pool.set(MARK_ID, img);
+        C.layers.push({ id: MARK_ID, img, name: 'GRL mark', on: true, opacity: m.opacity, blend: m.blend, adj: defAdj(), color: m.color });
+        G.renderSlotKeys(T.rig).forEach((k) => {
+          const pk = G.placeKey(T.rig, k), size = T.tpl.slotSize(k);
+          if (!size) return;
+          if (!C.place[pk]) C.place[pk] = {};
+          C.place[pk][MARK_ID] = G.markPlace(size, img, m);
+        });
+      }
+      if (o.description) { C.descriptionHtml = '<p>' + esc(o.description).replace(/\n+/g, '</p><p>') + '</p>' + buildDescription(T); C.descTouched = true; }
+      if (o.seoTitle) { C.seoTitle = o.seoTitle; C.seoDescription = o.seoDescription || ''; C.seoTouched = true; }
+      C.palette = paletteOf(bmp);
+      return await saveDesign(true);
+    } finally {
+      C = keep;
+      if (keepMark) pool.set(MARK_ID, keepMark);
+    }
+  }
+  UI.creator = { save: saveDesign, open: openDesign, job: jobOf, importFlat, currentId: () => C.savedId, busy: () => C.running };
 
   // ------------------------------------------------------------- art
   async function putLayer(f) {
@@ -441,6 +477,12 @@
       C.slotBg[k] = C.slotBg[C.slot] || '';
     });
   }
+  /* how long each kind of redraw takes, for the speed check (window.GRLPerf) */
+  function perf(kind, t0) {
+    const P = window.GRLPerf || (window.GRLPerf = {});
+    (P[kind] || (P[kind] = [])).push(Math.round(performance.now() - t0));
+    if (P[kind].length > 200) P[kind].shift();
+  }
   function previewSlots(T, k) {
     const out = {}, d = draft();
     G.renderSlotKeys(T.rig).forEach((key) => {
@@ -559,7 +601,7 @@
     const cv = h('canvas'), pv = h('canvas', { width: 8, height: 10 });
     const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv);
     const hint = h('span', { class: 'hint' }, 'Drag to move · corners resize · the stem above rotates · scroll to zoom · arrows nudge');
-    let raf = 0, pvTimer = 0;
+    let raf = 0, pvTimer = 0, pvFull = 0;
     const HGRAB = 15, HROT = 30;
     /* the selected layer's box, in the units k and m are given in */
     const boxIn = (k, m) => {
@@ -612,10 +654,14 @@
         x.restore();
       }
     };
-    const drawPreview = () => {
+    /* while the hand moves the preview is drawn small (still with the Displace map and the
+       lighting), then once at full sharpness when it stops */
+    const drawPreview = (quick) => {
       const v = views.filter((x) => x.id === C.pv)[0];
       if (!v) return;
-      paint(pv, E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T), bg: C.bg, device: C.device }), { scale: G.pvScale(T, 560) }));
+      const t = performance.now(), full = G.pvScale(T, 560);
+      paint(pv, E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T, quick ? 0.45 : undefined), bg: C.bg, device: C.device }), { scale: quick ? Math.min(0.4, full) : full }));
+      perf(quick ? 'quick' : 'full', t);
     };
     const ctl = {};
     const sync = () => {
@@ -627,8 +673,9 @@
     };
     const changed = () => {
       C.rev++; C.result = null; linkSlots(T); sync(); mark();
-      cancelAnimationFrame(raf); raf = requestAnimationFrame(drawStage);
-      clearTimeout(pvTimer); pvTimer = setTimeout(drawPreview, 70);
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { const t = performance.now(); drawStage(); perf('stage', t); });
+      clearTimeout(pvTimer); pvTimer = setTimeout(() => drawPreview(true), 40);
+      clearTimeout(pvFull); pvFull = setTimeout(() => drawPreview(false), 420);
     };
     /* pointer: a handle resizes or rotates, otherwise the drag moves; two fingers pinch */
     const pts = new Map();
@@ -865,12 +912,16 @@
       section('Phone models', mod.length + ' available · newest first · 13 Pro to 16 Pro use the gallery views', mod),
       section('Gallery views', gal.length + ' available', gal));
     const renderAll = () => {
-      const mine = ++gen, slots = previewSlots(T), cache = new Map();
+      const mine = ++gen, slots = previewSlots(T), quick = previewSlots(T, 0.3), cache = new Map(), t0 = performance.now();
       let i = 0;
       const stepFn = () => {
-        if (mine !== gen || i >= cards.length) return;
-        const c = cards[i++];
-        try { paint(c.cv, E.render(T.tpl, G.viewState(T, c.v, { slots, bg: C.bg, device: C.device, cache }), { scale: G.pvScale(T, 320) })); } catch (e) { console.error(e); }
+        if (mine !== gen) return;
+        /* every card first at a small size (the whole set shows in about a second), then each is
+           drawn again sharp, one at a time, while the page stays usable */
+        if (i >= cards.length * 2) return;
+        if (i === cards.length) perf('views', t0);
+        const sharp = i >= cards.length, c = cards[i++ % cards.length];
+        try { paint(c.cv, E.render(T.tpl, G.viewState(T, c.v, { slots: sharp ? slots : quick, bg: C.bg, device: C.device, cache }), { scale: sharp ? G.pvScale(T, 320) : 0.26 })); } catch (e) { console.error(e); }
         setTimeout(stepFn, 0);
       };
       setTimeout(stepFn, 0);

@@ -390,6 +390,7 @@
      (A layer exported on its own gets the map fitted to its box instead, which is
      why a displaced layer is always rebuilt from its contents, never from its PNG.) */
   /* a ~Gaussian blur on one channel of RGBA data: three box passes each way */
+  const DMAPS = new WeakMap();
   function softenChannel(D, W, H, ch, r) {
     if (r < 1) return;
     const n = W * H, a = new Float32Array(n), t = new Float32Array(n), k = 2 * r + 1;
@@ -416,23 +417,47 @@
       bx0 = Math.min.apply(null, xs); by0 = Math.min.apply(null, ys); bx1 = Math.max.apply(null, xs); by1 = Math.max.apply(null, ys);
       if (!(bx1 > bx0) || !(by1 > by0)) return buf;
     }
-    const mc = mk(W, H), mx = ctxOf(mc);
-    mx.fillStyle = 'rgb(128,128,128)'; mx.fillRect(0, 0, W, H);
-    mx.imageSmoothingQuality = 'high';
-    mx.drawImage(mapImg, bx0, by0, bx1 - bx0, by1 - by0);
-    const M = mx.getImageData(0, 0, W, H).data;
-    /* the maps are made from photos, so they carry grain; a 3px Gaussian keeps
-       the bend of the case and drops the speckle that read as a grainy print */
+    /* the stretched, softened map depends only on the map, the canvas size and the settings, so
+       it is made once per view and size and kept (it was rebuilt on every preview frame) */
     const soft = Math.round((d.soften === undefined ? 3 : d.soften) * Math.max(scale, 0.25));
-    softenChannel(M, W, H, 0, soft);
-    if (d.channels !== 1) softenChannel(M, W, H, 1, soft);
+    const mkey = W + 'x' + H + ':' + [bx0, by0, bx1, by1].map(Math.round).join(',') + ':' + soft + ':' + (d.channels === 1 ? 1 : 2);
+    let per = DMAPS.get(mapImg);
+    if (!per) { per = new Map(); DMAPS.set(mapImg, per); }
+    let M = per.get(mkey);
+    if (!M) {
+      const mc = mk(W, H), mx = ctxOf(mc);
+      mx.fillStyle = 'rgb(128,128,128)'; mx.fillRect(0, 0, W, H);
+      mx.imageSmoothingQuality = 'high';
+      mx.drawImage(mapImg, bx0, by0, bx1 - bx0, by1 - by0);
+      M = mx.getImageData(0, 0, W, H).data;
+      /* the maps are made from photos, so they carry grain; a 3px Gaussian keeps
+         the bend of the case and drops the speckle that read as a grainy print */
+      softenChannel(M, W, H, 0, soft);
+      if (d.channels !== 1) softenChannel(M, W, H, 1, soft);
+      if (per.size > 6) per.delete(per.keys().next().value);
+      per.set(mkey, M);
+    }
     const sx = ctxOf(buf), S = sx.getImageData(0, 0, W, H), src = S.data;
     const out = new ImageData(W, H), o = out.data;
     const kh = (d.h === undefined ? 10 : d.h) / 100 * scale, kv = (d.v === undefined ? 10 : d.v) / 100 * scale;
     const gray = d.channels === 1;
+    /* only the part of the canvas the print can reach is sampled: its painted box, grown by the
+       furthest a pixel can be pulled (a 128 step of the map) */
+    let ax0 = W, ay0 = H, ax1 = -1, ay1 = -1;
+    for (let y = 0; y < H; y++) {
+      const r = y * W * 4;
+      let first = -1, last = -1;
+      for (let x = 0; x < W; x++) if (src[r + x * 4 + 3]) { first = x; break; }
+      if (first < 0) continue;
+      for (let x = W - 1; x >= first; x--) if (src[r + x * 4 + 3]) { last = x; break; }
+      if (first < ax0) ax0 = first; if (last > ax1) ax1 = last; if (y < ay0) ay0 = y; ay1 = y;
+    }
+    if (ax1 < 0) return buf;
+    const reach = Math.ceil(128 * Math.max(Math.abs(kh), Math.abs(kv))) + 2;
+    const X0 = Math.max(0, ax0 - reach), X1 = Math.min(W - 1, ax1 + reach), Y0 = Math.max(0, ay0 - reach), Y1 = Math.min(H - 1, ay1 + reach);
     /* premultiplied bilinear sampling keeps soft edges clean */
-    for (let y = 0, i = 0; y < H; y++) {
-      for (let x = 0; x < W; x++, i += 4) {
+    for (let y = Y0; y <= Y1; y++) {
+      for (let x = X0, i = (y * W + X0) * 4; x <= X1; x++, i += 4) {
         const fx = x + (M[i] - 128) * kh, fy = y + (M[gray ? i : i + 1] - 128) * kv;
         let x0 = Math.floor(fx), y0 = Math.floor(fy);
         const tx = fx - x0, ty = fy - y0;
@@ -1076,7 +1101,7 @@
     if (slot) {
       { const q = quadOf(tpl, L, mv), mb = L.maskBounds;
         const bx = mb ? mb : [Math.min(q[0], q[6]), Math.min(q[1], q[3]), Math.max(q[2], q[4]), Math.max(q[5], q[7])];
-        env.stats.slotBoxes.push({ id: L.id, key: L.so.key, box: bx.slice(), mv: mv ? mv.slice() : null }); }
+        env.stats.slotBoxes.push({ id: L.id, key: L.so.key, box: bx.slice(), q: q.slice(), mv: mv ? mv.slice() : null }); }
       const ck = env.cache ? 'slot:' + L.id + ':' + scale + ':' + (env.bleed || 0) + ':' + (slot._v || 0) + ':' + ox + ',' + oy + ':' + (override || '') : null;
       if (ck && env.cache.has(ck)) return env.cache.get(ck);
       let buf = mk(W, H);
