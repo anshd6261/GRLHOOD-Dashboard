@@ -95,6 +95,11 @@ function variantPhotos(p, v) {
   return out;
 }
 
+// "glitz" -> "Glitz", "shooting starz" -> "Shooting Starz"; words with capitals (GRLUXE, @PEACE) stay as they are
+function niceTitle(t) {
+  return String(t).trim().split(/\s+/).map((w) => (w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
+}
+
 async function buildFeed() {
   const groups = await groupsByProduct();
   const ranks = await bestRanks();
@@ -109,6 +114,7 @@ async function buildFeed() {
         featuredMedia{... on MediaImage{image{url}}}
         media(first:50){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
+      p.title = niceTitle(p.title);
       let v = p.variants.nodes.find((x) => TOUGH.test(x.title));
       const clear = !v;
       if (clear) v = p.variants.nodes.find((x) => CLEAR.test(x.title));
