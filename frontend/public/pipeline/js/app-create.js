@@ -297,7 +297,16 @@
   /* A case finished in the Designer tab becomes a saved design like any other: its print is one
      layer and the GRL mark rides on top with the Designer's own settings, so it can still be
      opened and changed here. The editor's own work is put back untouched afterwards. */
-  async function importFlat(o) {
+  /* one at a time: importFlat borrows the editor state C, so two saves running
+     together would write one design's layers under the other's record */
+  let flatLock = Promise.resolve();
+  function importFlat(o) {
+    const run = () => importFlatNow(o);
+    const p = flatLock.then(run, run);
+    flatLock = p.catch(() => {});
+    return p;
+  }
+  async function importFlatNow(o) {
     const T = S.T;
     if (!T) throw new Error('Load a mockup first');
     const keep = C, keepMark = pool.get(MARK_ID);

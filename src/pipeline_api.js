@@ -242,6 +242,21 @@ function mountPipeline(app) {
         };
     }));
 
+    /* the Case Designer's library (fonts, stickers, backgrounds, letter sets) is a file in the
+       live theme; its CDN address changes with the theme, so it is read off the Designer page */
+    let libCache = null;
+    r.get('/designer/lib', h(async () => {
+        if (libCache && Date.now() - libCache.at < 30 * 60 * 1000) return { url: libCache.url };
+        const s = await shop();
+        const base = (s.primaryDomain && s.primaryDomain.url) || ('https://' + s.myshopifyDomain);
+        const page = await axios.get(base + '/products/custom-grl-case', { timeout: 20000, responseType: 'text', headers: { 'User-Agent': 'Mozilla/5.0 (GRLHOOD Pipeline)' } });
+        const m = String(page.data).match(/(?:https?:)?\/\/[^"'\s]+\/assets\/grl-creator-lib\.json[^"'\s\\]*/);
+        if (!m) throw new Error('The Case Designer library was not found on the storefront');
+        const url = (m[0].indexOf('//') === 0 ? 'https:' : '') + m[0].replace(/&amp;/g, '&');
+        libCache = { url, at: Date.now() };
+        return { url };
+    }));
+
     /* Claude looks at the rendered case and names it. One word, in the register
        GRLHOOD and BURGA use: a noun you would put on a perfume, not a caption. */
     r.post('/name', h(async (req) => {

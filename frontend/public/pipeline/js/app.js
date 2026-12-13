@@ -41,6 +41,7 @@
   const ICON = {
     home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
     create: 'M12 5v14M5 12h14',
+    designer: 'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9.5 14.5l2-2 1.5 1.5 2.5-3M10 6.5h1',
     products: 'M4 7.5 12 3l8 4.5v9L12 21l-8-4.5zM4 7.5 12 12l8-4.5M12 12v9',
     mockups: 'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7h3v3H9z',
     models: 'M4 6h16M4 12h16M4 18h10',
@@ -204,7 +205,7 @@
   };
 
   // ------------------------------------------------------------ shell
-  const TABS = [['home', 'Home'], ['create', 'Create'], ['designs', 'Designs'], ['activity', 'Activity'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
+  const TABS = [['home', 'Home'], ['create', 'Create'], ['designer', 'Designer'], ['designs', 'Designs'], ['activity', 'Activity'], ['products', 'Products'], ['mockups', 'Mockups'], ['models', 'Models'], ['settings', 'Settings']];
   function paintNav() {
     const nav = $('#nav');
     nav.replaceChildren();
