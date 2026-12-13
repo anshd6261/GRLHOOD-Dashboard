@@ -32,11 +32,12 @@ function groupKey(name) {
   return s.split(' ')[0] || s;
 }
 
-// a Shopify CDN image as a 1080 x 1080 JPG on white, so the whole case shows in square catalogue cards
-function jpgSquare(url) {
+// a Shopify CDN image as a 1080 x 1350 (4:5) JPG, the size the product photos already are;
+// anything not 4:5 is padded with white, so every catalogue card is the same 4:5 shape
+function jpgPortrait(url) {
   const base = String(url || '').split('?')[0];
   if (!base) return '';
-  return base.replace(/(\.[a-z0-9]+)$/i, '_1080x1080_pad_ffffff$1.jpg');
+  return base.replace(/(\.[a-z0-9]+)$/i, '_1080x1350_pad_ffffff$1.jpg');
 }
 
 const csvCell = (v) => {
@@ -140,7 +141,7 @@ async function buildFeed() {
           v.availableForSale === false ? 'out of stock' : 'in stock', 'new',
           money(cmp > price ? cmp : price), cmp > price ? money(price) : '',
           `${STORE}/products/${p.handle}?variant=${vid}`,
-          jpgSquare(imgs[0]), imgs.slice(1).map(jpgSquare).join(','),
+          jpgPortrait(imgs[0]), imgs.slice(1).map(jpgPortrait).join(','),
           'GRLHOOD', `Phone Cases > ${kind}`, g.length ? ',' + g.join(',') + ',' : '', label,
           rank <= 20 ? 'bestseller' : rank <= 60 ? 'popular' : 'other', String(rank).padStart(4, '0'),
         ] });
