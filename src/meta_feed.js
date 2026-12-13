@@ -112,7 +112,7 @@ async function buildFeed() {
   for (;;) {
     const r = await gql(`query($c:String){products(first:15,after:$c,query:"status:active"){pageInfo{hasNextPage endCursor}
       nodes{id title handle description productType
-        variants(first:10){nodes{id title price compareAtPrice availableForSale image{url}}}
+        variants(first:10){nodes{id title price compareAtPrice availableForSale image{url} selectedOptions{name value}}}
         featuredMedia{... on MediaImage{image{url}}}
         media(first:50){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
@@ -121,10 +121,19 @@ async function buildFeed() {
       const clear = !v;
       if (clear) v = p.variants.nodes.find((x) => CLEAR.test(x.title));
       if (!v) continue;
+      // a case sold in several colours shows only its default colour (the colour of its first Tough variant)
+      const opt = (v.selectedOptions || []).find((o) => /^colou?r$/i.test(o.name));
+      const colour = opt ? opt.value.toUpperCase().replace(/\s+/g, '_') : '';
       const byModel = {};
-      for (const m of p.media.nodes) {
-        const k = /\[grl-model:([a-z0-9-]+)\]/i.exec(m.alt || '');
-        if (k && m.image && !byModel[k[1]]) byModel[k[1]] = m.image.url;
+      for (const pass of [true, false]) {
+        for (const m of p.media.nodes) {
+          const k = /\[grl-model:([a-z0-9-]+)\]/i.exec(m.alt || '');
+          if (!k || !m.image || byModel[k[1]]) continue;
+          const c = /\[grl-color:([^\]]+)\]/i.exec(m.alt || '');
+          if (pass && colour && c && c[1].toUpperCase().replace(/\s+/g, '_') !== colour) continue;
+          byModel[k[1]] = m.image.url;
+        }
+        if (!colour || Object.keys(byModel).length) break; // other colours only when the default has no model photos at all
       }
       const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
       if (!imgs.length && p.featuredMedia && p.featuredMedia.image) imgs.push(p.featuredMedia.image.url);
