@@ -136,7 +136,7 @@ async function buildFeed() {
         if (!colour || Object.keys(byModel).length) break; // other colours only when the default has no model photos at all
       }
       const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
-      if (!imgs.length && p.featuredMedia && p.featuredMedia.image) imgs.push(p.featuredMedia.image.url);
+      // Tough Cases show only their iPhone 17 Pro and Duo mockups: a case without them stays out of the Tough catalogue
       if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !imgs.includes(m.image.url)) imgs.push(m.image.url);
       const rank = ranks[p.id] || 9999;
       const g = groups[p.id] ? [...groups[p.id]].sort() : [];
