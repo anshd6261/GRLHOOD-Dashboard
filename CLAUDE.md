@@ -189,10 +189,16 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - What still costs the most on a phone test, and is not theme code: Google's two tags (GA4 + Google tag, from the Google & YouTube app), Shopify's web pixel manager, and the weight of the HTML itself (about 590 KB of inline CSS/JS per page).
 
 ### Collection pages
-- Case types offered: Tough, Snap, Gloss, Clear. **"Tough MagSafe" is not shown in any case-type switcher.**
+- Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Snap, Clear. **Glass ("Gloss") is not shown in any case-type switcher** (setting `v4_enabled` off in `templates/collection.json`, CSS hide in `main-collection`, removed from the sole-page lists in `grl-aesthetic-collection`).
 - Collections are single-select. No collection pills row in the toolbar.
+- A card belongs to a collection group only through real collection membership: the pipeline's `custom.grl_collection_links` map (group → handle) is reversed per product; the `collection_group` metafield and old hard-coded handle maps are not used for filtering. Filter counts equal the Shopify collection counts.
+- Newest collection first everywhere (filter cards, desktop side column, side-menu cards, mega-menu row, home aesthetic row after its first card): the pipeline appends new groups to `custom.grl_collection_groups`, so lists are that list reversed. Shimmer was removed from the vocabulary and unpublished (its products stay).
+- Every collection picture (banner on its own page, side column, filter cards, side-menu cards, home row) comes from `snippets/grl-coll-img.liquid`: `custom.banner` metafield → collection image → fallback → first product photo. Set a collection's banner as its Collection image in admin; the aesthetic template has no banner setting.
+- Default sort is "Most relevant": the page is rendered 3 newest designs, then 2 best-sellers, repeat, no repeats (Liquid, in `main-collection` and `grl-aesthetic-collection`). Bestsellers, Newest, Oldest and price sorts stay as options; `?sort_by=best-selling` opens Bestsellers, `?sort_by=created-descending` opens Newest.
 - Desktop: a side column (width `clamp(260px, 24vw, 370px)`) holds everything (banner, phone, case type, sort, collection cards in a horizontal row, colour, design). No extra filter panel on desktop; the column scrolls on its own.
-- Mobile: the phone/model selector does NOT pin — it scrolls away with the page. Only the case-type pills follow the scroll (fade out on scroll-down, fade in on scroll-up, with a small movement threshold).
+- Mobile: "Filters" sits right of the phone selector, same 52px height, pill corners and glass. The phone selector row does NOT pin — it scrolls away. Only the case-type pills follow the scroll (fade out on scroll-down, fade in on scroll-up, with a small movement threshold), and while pinned a round Filters button rides at their right end. The header shows only the (bigger) torch on collection pages.
 - The flashlight button is grey glass (no colour accent); the torch icon is white with a subtle iridescent glow shown only when the torch is ON.
 - Flashlight toggle animates every visible card, one after another (100ms apart, quick and subtle).
 - No A–Z sort; Bestsellers is a sort option.
+- Home: the New Arrivals list has the same phone selector above it (`custom_liquid_naphone` in `templates/index.json`); picking a phone swaps the card images.
+- Side menu links: All Products, New Arrivals, Best Sellers, Design GRL® Case (17px, left edge on the header pill's left edge); Contact Us and Track Your Orders are the pills beside the account icon.
