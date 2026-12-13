@@ -131,7 +131,7 @@
       catch (e) { return { why: e.message }; }
     },
     clickAdd() {},
-    built(ui, A) { ui.root.classList.add('gcr--dark'); D.ui = ui; D.A = A; paintHost(); },
+    built(ui, A) { ui.root.classList.add('gcr--dark'); D.ui = ui; D.A = A; paintHost(); fadeTabs(ui.tabs); },
     panels: { mark: markPanel, details: detailsPanel }
   };
 
@@ -310,9 +310,29 @@
         h('button', { type: 'button', class: 'dz-pub', disabled: D.busy, onclick: publishAll }, D.busy ? 'Saving…' : 'Publish ' + (D.cases.length > 1 ? 'all ' + D.cases.length : 'this'))));
     ui.host.replaceChildren(bar); ui.host.hidden = false;
   }
+  /* what a person calls a view: the phone for a model view, the case type and number for a gallery view */
+  function fadeTabs(t) {
+    if (!t || t.__fade) return; t.__fade = 1;
+    const set = () => { t.toggleAttribute('data-l', t.scrollLeft > 2); t.toggleAttribute('data-r', t.scrollLeft + t.clientWidth < t.scrollWidth - 2); };
+    t.addEventListener('scroll', set, { passive: true });
+    new ResizeObserver(set).observe(t); new MutationObserver(set).observe(t, { childList: true });
+    /* a wheel turn scrolls the row sideways on a mouse */
+    t.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && t.scrollWidth > t.clientWidth) { t.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+    set();
+  }
+  function viewLabel(v) {
+    const key = String(v.group || '').toLowerCase();
+    const duo = key.match(/^duo-(\d)$/);
+    if (duo) return 'iPhone Duo · View ' + duo[1];
+    const g = (G.MODEL_GROUPS || []).filter((x) => x.key === key)[0];
+    if (g) return g.label.replace(/\s*\(and Max\)/i, '');
+    const n = String(v.name || '').toLowerCase(), num = (n.match(/\d+/) || [''])[0];
+    const type = /magsafe/.test(n) ? 'Tough MagSafe' : /glass/.test(n) ? 'Glass' : /slim|snap/.test(n) ? 'Snap' : /clear/.test(n) ? 'Clear' : /armou?red|tough/.test(n) ? 'Tough' : '';
+    return type ? type + (num ? ' · View ' + num : '') : (v.name || key);
+  }
   function viewSelect() {
     const s = h('select', { class: 'dz-view', 'aria-label': 'Mockup view', onchange: () => { D.viewId = s.value; core().rekey(); } },
-      D.views.map((v) => h('option', { value: v.id, selected: v.id === D.viewId }, v.kind === 'model' ? (v.group || v.name) : v.name)));
+      D.views.map((v) => h('option', { value: v.id, selected: v.id === D.viewId }, viewLabel(v))));
     return s;
   }
 
@@ -399,7 +419,12 @@
     '.dz-x{font-style:normal;color:var(--mut);padding:0 0 0 4px;font-size:16px}',
     '.gcr .dz-add{width:44px;padding:0;justify-content:center;font-size:20px;font-weight:400}',
     '.dz-tools{flex:none;display:flex;gap:8px;align-items:center}',
-    '.dz-view{height:44px;border-radius:99px;border:0;background:var(--fill);color:var(--ink);padding:0 16px;font:600 13px/1 inherit;max-width:180px}',
+    '.dz-view{height:44px;border-radius:99px;border:0;background:var(--fill);color:var(--ink);padding:0 16px;font:600 13px/1 inherit;max-width:240px}',
+    '.gcr--dark .gcr-tabs.gcr-strip{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;gap:8px;height:auto;margin:0 0 16px;padding:0;align-self:start;--fl:0px;--fr:0px;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--fl),#000 calc(100% - var(--fr)),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 var(--fl),#000 calc(100% - var(--fr)),transparent 100%)}',
+    '.gcr--dark .gcr-tabs.gcr-strip::-webkit-scrollbar{display:none}',
+    '.gcr--dark .gcr-tabs[data-l]{--fl:36px}.gcr--dark .gcr-tabs[data-r]{--fr:36px}',
+    '.gcr--dark .gcr-tabs .gcr-tab{flex:none}',
+    '@media (min-width:900px){.gcr--dark .gcr-tabs+.gcr-panel,.gcr--dark .gcr-panel{margin-top:0}}',
     '.gcr .dz-pub{height:44px;padding:0 20px;border-radius:99px;background:var(--ink2);color:#1d1519;font:600 14px/1 inherit}',
     '.gcr .dz-pub[disabled]{opacity:.5}',
     '@media (max-width:760px){.dz-bar{flex-wrap:wrap}.dz-tools{width:100%}.dz-view{flex:1;max-width:none}}',
