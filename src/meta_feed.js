@@ -1,6 +1,5 @@
 // Meta (Facebook / Instagram) catalogue feed for catalogue ads.
-// Per product: one Tough Case item ("Double Armoured", iPhone 17 Pro and iPhone Duo mockups; the main photo
-// alternates 17 Pro / Duo down the best-seller list, since carousel cards show only the main photo;
+// Per product: one Tough Case item ("Double Armoured", its iPhone 17 Pro mockup in the default colour only;
 // clear-collection products use their clear variant) and one Slim Snap Case item shown with the Snap photos only.
 // GET /api/ads/meta-feed.csv  — Meta fetches it on a schedule, so new products join the ads by themselves.
 // custom_label_0: collection groups (e.g. ",amore,wild,"); custom_label_1: tough | clear | snap;
@@ -12,7 +11,7 @@ const STORE = 'https://www.grlhood.in';
 const TOUGH = /double armou?red/i;
 const SNAP = /snap/i; // "Slim Snap Case": its own catalogue item, shown with the Snap photos only
 const CLEAR = /clear/i; // clear-collection products sell only a "Silicone Clear Case" variant
-const MODEL_ORDER = ['17p-18p', 'duo-1', 'duo-2'];
+const MODEL_ORDER = ['17p-18p']; // Tough Cases show only the iPhone 17 Pro mockup
 const CACHE_MS = 30 * 60 * 1000;
 let cache = { at: 0, csv: '' };
 
@@ -136,7 +135,7 @@ async function buildFeed() {
         if (!colour || Object.keys(byModel).length) break; // other colours only when the default has no model photos at all
       }
       const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
-      // Tough Cases show only their iPhone 17 Pro and Duo mockups: a case without them stays out of the Tough catalogue
+      // Tough Cases show only their iPhone 17 Pro mockup: a case without one stays out of the Tough catalogue
       if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !imgs.includes(m.image.url)) imgs.push(m.image.url);
       const rank = ranks[p.id] || 9999;
       const g = groups[p.id] ? [...groups[p.id]].sort() : [];
@@ -167,22 +166,7 @@ async function buildFeed() {
   }
   // best sellers first, so catalogue sets and the feed read in best-seller order
   out.sort((a, b) => a.rank - b.rank || a.kindOrder - b.kindOrder);
-  // Carousel cards show only each item's main photo, so the Tough Cases take turns in best-seller order:
-  // iPhone 17 Pro mockup, then iPhone Duo mockup, then 17 Pro... (the other mockups stay as extra photos)
-  let n = 0;
-  for (const o of out) {
-    if (o.row[14] === 'tough') {
-      const extra = o.row[10] ? o.row[10].split(',') : [];
-      const duo = extra.findIndex((u) => /MODEL_DUO/i.test(u));
-      if (n++ % 2 === 1 && duo >= 0) {
-        const main = o.row[9];
-        o.row[9] = extra[duo];
-        extra[duo] = main;
-        o.row[10] = extra.join(',');
-      }
-    }
-    rows.push(o.row);
-  }
+  for (const o of out) rows.push(o.row);
   return rows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n';
 }
 
