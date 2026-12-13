@@ -1359,6 +1359,9 @@ mountPipeline(app);
 // Custom GRL(r) Case: what the storefront designer talks to (/api/custom)
 require('./custom_case').mountCustomCase(app);
 
+// Meta catalogue feed for catalogue ads (Tough Case, iPhone 17 Pro + Duo mockups)
+require('./meta_feed').mountMetaFeed(app);
+
 // 10. Catch-All for Frontend
 app.get(/.*/, (req, res) => {
     res.sendFile(path.join(__dirname, '../frontend/dist', 'index.html'));

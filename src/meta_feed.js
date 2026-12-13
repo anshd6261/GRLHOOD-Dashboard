@@ -1,0 +1,122 @@
+// Meta (Facebook / Instagram) catalogue feed for catalogue ads: one item per product, Tough Case
+// ("Double Armoured") only, shown with the iPhone 17 Pro mockup first and the iPhone Duo mockups after it.
+// GET /api/ads/meta-feed.csv  — Meta fetches it on a schedule, so new products join the ads by themselves.
+// custom_label_0 lists the collection groups a product belongs to (e.g. ",amore,wild,"), which the
+// per-collection product sets filter on.
+const { graphqlRequest } = require('./shopify');
+
+const STORE = 'https://www.grlhood.in';
+const TOUGH = /double armou?red/i;
+const MODEL_ORDER = ['17p-18p', 'duo-1', 'duo-2'];
+const CACHE_MS = 30 * 60 * 1000;
+let cache = { at: 0, csv: '' };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function gql(query, vars) {
+  for (let i = 0; ; i++) {
+    try { return await graphqlRequest(query, vars); }
+    catch (e) {
+      if (i >= 4 || !/THROTTLED|429|5\d\d/i.test(String(e && e.message))) throw e;
+      await sleep(1500 * (i + 1));
+    }
+  }
+}
+
+// group key used in the labels: "GRL® Polka Collection" -> "polka", "GULZAAR Edit" -> "gulzaar"
+function groupKey(name) {
+  const s = String(name).toLowerCase().replace(/grl®?|collection|edit/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  return s.split(' ')[0] || s;
+}
+
+// a Shopify CDN image as a 1080 x 1080 JPG on white, so the whole case shows in square catalogue cards
+function jpgSquare(url) {
+  const base = String(url || '').split('?')[0];
+  if (!base) return '';
+  return base.replace(/(\.[a-z0-9]+)$/i, '_1080x1080_pad_ffffff$1.jpg');
+}
+
+const csvCell = (v) => {
+  const s = String(v == null ? '' : v).replace(/\r?\n+/g, ' ').trim();
+  return /[",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+const money = (v) => (Number(v) || 0).toFixed(2) + ' INR';
+
+async function groupsByProduct() {
+  const d = await gql('{shop{metafield(namespace:"custom",key:"grl_collection_links"){value}}}');
+  let links = {};
+  try { links = JSON.parse((d.shop.metafield || {}).value || '{}'); } catch (_) {}
+  const map = {};
+  for (const [name, handle] of Object.entries(links)) {
+    const key = groupKey(name);
+    let cursor = null;
+    for (;;) {
+      const r = await gql('query($h:String!,$c:String){collectionByHandle(handle:$h){products(first:100,after:$c){pageInfo{hasNextPage endCursor} nodes{id}}}}', { h: handle, c: cursor });
+      const c = r.collectionByHandle;
+      if (!c) break;
+      for (const p of c.products.nodes) (map[p.id] = map[p.id] || new Set()).add(key);
+      if (!c.products.pageInfo.hasNextPage) break;
+      cursor = c.products.pageInfo.endCursor;
+    }
+  }
+  return map;
+}
+
+async function buildFeed() {
+  const groups = await groupsByProduct();
+  const rows = [['id', 'item_group_id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link',
+    'image_link', 'additional_image_link', 'brand', 'product_type', 'custom_label_0', 'custom_label_1']];
+  let cursor = null;
+  for (;;) {
+    const r = await gql(`query($c:String){products(first:15,after:$c,query:"status:active"){pageInfo{hasNextPage endCursor}
+      nodes{id title handle description productType
+        variants(first:10){nodes{id title price compareAtPrice availableForSale}}
+        featuredMedia{... on MediaImage{image{url}}}
+        media(first:50){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
+    for (const p of r.products.nodes) {
+      const v = p.variants.nodes.find((x) => TOUGH.test(x.title));
+      if (!v) continue;
+      const byModel = {};
+      for (const m of p.media.nodes) {
+        const k = /\[grl-model:([a-z0-9-]+)\]/i.exec(m.alt || '');
+        if (k && m.image && !byModel[k[1]]) byModel[k[1]] = m.image.url;
+      }
+      const imgs = MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
+      if (!imgs.length && p.featuredMedia && p.featuredMedia.image) imgs.push(p.featuredMedia.image.url);
+      if (!imgs.length) continue;
+      const vid = v.id.split('/').pop();
+      const pid = p.id.split('/').pop();
+      const price = Number(v.price) || 0;
+      const cmp = Number(v.compareAtPrice) || 0;
+      const g = groups[p.id] ? [...groups[p.id]].sort() : [];
+      const desc = (p.description || '').trim() || `${p.title} Tough Case by GRLHOOD®. Shockproof double-layer protection for iPhone.`;
+      rows.push([
+        vid, pid, `${p.title} Tough Case`, desc.slice(0, 4900),
+        v.availableForSale === false ? 'out of stock' : 'in stock', 'new',
+        money(cmp > price ? cmp : price), cmp > price ? money(price) : '',
+        `${STORE}/products/${p.handle}?variant=${vid}`,
+        jpgSquare(imgs[0]), imgs.slice(1).map(jpgSquare).join(','),
+        'GRLHOOD', 'Phone Cases > Tough Case', g.length ? ',' + g.join(',') + ',' : '', 'tough',
+      ]);
+    }
+    if (!r.products.pageInfo.hasNextPage) break;
+    cursor = r.products.pageInfo.endCursor;
+  }
+  return rows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n';
+}
+
+function mountMetaFeed(app) {
+  app.get('/api/ads/meta-feed.csv', async (req, res) => {
+    try {
+      if (!cache.csv || Date.now() - cache.at > CACHE_MS || req.query.fresh === '1') {
+        cache = { at: Date.now(), csv: await buildFeed() };
+      }
+      res.set('Content-Type', 'text/csv; charset=utf-8');
+      res.set('Cache-Control', 'public, max-age=900');
+      res.send(cache.csv);
+    } catch (e) {
+      res.status(500).type('text/plain').send('feed error: ' + String((e && e.message) || e).slice(0, 300));
+    }
+  });
+}
+
+module.exports = { mountMetaFeed, buildFeed, groupKey };
