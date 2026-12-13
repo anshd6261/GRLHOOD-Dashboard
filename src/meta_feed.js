@@ -12,6 +12,9 @@ const TOUGH = /double armou?red/i;
 const SNAP = /snap/i; // "Slim Snap Case": its own catalogue item, shown with the Snap photos only
 const CLEAR = /clear/i; // clear-collection products sell only a "Silicone Clear Case" variant
 const MODEL_ORDER = ['17p-18p']; // Tough Cases show only the iPhone 17 Pro mockup
+// cases kept out of every catalogue ad (owner's pick)
+const SKIP = new Set(['velours-noir', 'pretty-fatal', 'poison-doll', 'smile-sharp-case', 'ciao-case',
+  'lva-music-case', 'cor-spinum-case', 'lovestruck-case', 'noir-case', 'rosarium-case']);
 const CACHE_MS = 30 * 60 * 1000;
 let cache = { at: 0, csv: '' };
 
@@ -115,6 +118,7 @@ async function buildFeed() {
         featuredMedia{... on MediaImage{image{url}}}
         media(first:120){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
+      if (SKIP.has(p.handle)) continue;
       p.title = niceTitle(p.title);
       let v = p.variants.nodes.find((x) => TOUGH.test(x.title));
       const clear = !v;
