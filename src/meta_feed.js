@@ -1,5 +1,5 @@
 // Meta (Facebook / Instagram) catalogue feed for catalogue ads: one item per product, Tough Case
-// ("Double Armoured") only, shown with the iPhone 17 Pro mockup first and the iPhone Duo mockups after it.
+// ("Double Armoured") only (clear-collection products, which sell only a clear case, use that variant), shown with the iPhone 17 Pro mockup first and the iPhone Duo mockups after it.
 // GET /api/ads/meta-feed.csv  — Meta fetches it on a schedule, so new products join the ads by themselves.
 // custom_label_0 lists the collection groups a product belongs to (e.g. ",amore,wild,"), which the
 // per-collection product sets filter on.
@@ -7,6 +7,7 @@ const { graphqlRequest } = require('./shopify');
 
 const STORE = 'https://www.grlhood.in';
 const TOUGH = /double armou?red/i;
+const CLEAR = /clear/i; // clear-collection products sell only a "Silicone Clear Case" variant
 const MODEL_ORDER = ['17p-18p', 'duo-1', 'duo-2'];
 const CACHE_MS = 30 * 60 * 1000;
 let cache = { at: 0, csv: '' };
@@ -73,29 +74,33 @@ async function buildFeed() {
         featuredMedia{... on MediaImage{image{url}}}
         media(first:50){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
-      const v = p.variants.nodes.find((x) => TOUGH.test(x.title));
+      let v = p.variants.nodes.find((x) => TOUGH.test(x.title));
+      const clear = !v;
+      if (clear) v = p.variants.nodes.find((x) => CLEAR.test(x.title));
       if (!v) continue;
       const byModel = {};
       for (const m of p.media.nodes) {
         const k = /\[grl-model:([a-z0-9-]+)\]/i.exec(m.alt || '');
         if (k && m.image && !byModel[k[1]]) byModel[k[1]] = m.image.url;
       }
-      const imgs = MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
+      const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
       if (!imgs.length && p.featuredMedia && p.featuredMedia.image) imgs.push(p.featuredMedia.image.url);
+      if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !imgs.includes(m.image.url)) imgs.push(m.image.url);
+      const kind = clear ? 'Clear Case' : 'Tough Case';
       if (!imgs.length) continue;
       const vid = v.id.split('/').pop();
       const pid = p.id.split('/').pop();
       const price = Number(v.price) || 0;
       const cmp = Number(v.compareAtPrice) || 0;
       const g = groups[p.id] ? [...groups[p.id]].sort() : [];
-      const desc = (p.description || '').trim() || `${p.title} Tough Case by GRLHOOD®. Shockproof double-layer protection for iPhone.`;
+      const desc = (p.description || '').trim() || (clear ? `${p.title} Clear Case by GRLHOOD®. Slim, see-through silicone for iPhone.` : `${p.title} Tough Case by GRLHOOD®. Shockproof double-layer protection for iPhone.`);
       rows.push([
-        vid, pid, `${p.title} Tough Case`, desc.slice(0, 4900),
+        vid, pid, `${p.title} ${kind}`, desc.slice(0, 4900),
         v.availableForSale === false ? 'out of stock' : 'in stock', 'new',
         money(cmp > price ? cmp : price), cmp > price ? money(price) : '',
         `${STORE}/products/${p.handle}?variant=${vid}`,
         jpgSquare(imgs[0]), imgs.slice(1).map(jpgSquare).join(','),
-        'GRLHOOD', 'Phone Cases > Tough Case', g.length ? ',' + g.join(',') + ',' : '', 'tough',
+        'GRLHOOD', `Phone Cases > ${kind}`, g.length ? ',' + g.join(',') + ',' : '', clear ? 'clear' : 'tough',
       ]);
     }
     if (!r.products.pageInfo.hasNextPage) break;
