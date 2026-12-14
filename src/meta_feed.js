@@ -143,7 +143,7 @@ async function buildFeed() {
       if (!p.media.nodes.some((m) => m.image && /\[grl-model:17p-18p\]/i.test(m.alt || ''))) continue;
       const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
       // Tough Cases show only their iPhone 17 Pro mockup: a case without one stays out of the Tough catalogue
-      if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !imgs.includes(m.image.url)) imgs.push(m.image.url);
+      if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !/\[grl-model:/i.test(m.alt || '') && !imgs.includes(m.image.url)) imgs.push(m.image.url);
       const rank = ranks[p.id] || 9999;
       const g = groups[p.id] ? [...groups[p.id]].sort() : [];
       const item = (v, kind, label, imgs, fallback) => {
