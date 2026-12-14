@@ -12,6 +12,10 @@ const SLOTW = 2000, SLOTH = 3478;
 const FITS = JSON.parse(fs.readFileSync(path.join(DIR, 'fits.json'), 'utf8'));
 const KEYS = Object.keys(FITS).filter((k) => /^\d{3}$/.test(k));
 const file = (k, s) => fs.readFileSync(path.join(DIR, k + '-' + s));
+/* views with a Linear Light layer (Slim Snap, keys 5xx): the highlights + gloss copy at 10%, centred on grey */
+const hasLL = (k) => fs.existsSync(path.join(DIR, k + '-ll.webp'));
+const LLO = 0.10;
+const ll1 = (v, h) => { const w = v + h; return v * (1 - LLO) + (w > 255 ? 255 : w) * LLO; };
 
 /* three box passes each way: close to a 3px Gaussian (same as the old browser code) */
 function soften(a, W, H, r) {
@@ -45,6 +49,8 @@ function viewData(key, w, card) {
     if (VIEW.has(id)) return VIEW.get(id);
     const p = (async () => {
         const [base, gain] = await Promise.all([rawRGB(file(key, 'base.webp'), W, H), rawRGB(file(key, 'gain.webp'), W, H)]);
+        let ll = null;
+        if (hasLL(key)) { const l3 = await rawRGB(file(key, 'll.webp'), W, H); ll = new Uint8Array(W * H); for (let q = 0; q < W * H; q++) ll[q] = l3[q * 3]; }
         const map = new Float32Array(W * H * 2);
         let DU = null, DV = null;
         if (!card) {
@@ -64,7 +70,7 @@ function viewData(key, w, card) {
             }
         }
         const sw = Math.max(120, Math.round(f.w / Math.max(Math.abs(f.u[0]), Math.abs(f.v[0]))));
-        return { W, H, base, gain, map, sw, sh: Math.round(sw * SLOTH / SLOTW) };
+        return { W, H, base, gain, ll, map, sw, sh: Math.round(sw * SLOTH / SLOTW) };
     })();
     VIEW.set(id, p);
     p.catch(() => VIEW.delete(id));
@@ -122,7 +128,7 @@ async function render(o) {
     const w = card ? Math.max(80, Math.min(400, +o.w || 180)) : quick ? Math.max(240, Math.min(900, +o.w)) : 0;
     const V = await viewData(key, w, card);
     const zoom = Math.max(1, Math.min(3, +o.zoom || 1)), cx = Math.max(0, Math.min(1, +o.cx || 0.5)), cy = Math.max(0, Math.min(1, isFinite(+o.cy) ? +o.cy : 0.5));
-    const { W, H, base, gain, map, sw, sh } = V, { data: a, al, A, B } = art;
+    const { W, H, base, gain, ll, map, sw, sh } = V, { data: a, al, A, B } = art;
     /* Clear Case (keys 4xx): gain is the case-back mask times the print's light; the phone shows through */
     const clear = key[0] === '4';
     /* the picture fills the print slot (cover), then zoom and position, as the print file does */
@@ -154,7 +160,8 @@ async function render(o) {
         }
         /* a design made for the Clear Case shown on an opaque case: its empty parts take the default case colour */
         if (al) { const f = 1 - t; r -= f * 196; g -= f * 196; b -= f * 191; }
-        const v0 = base[j] + r * gain[j] / 255, v1 = base[j + 1] + g * gain[j + 1] / 255, v2 = base[j + 2] + b * gain[j + 2] / 255;
+        let v0 = base[j] + r * gain[j] / 255, v1 = base[j + 1] + g * gain[j + 1] / 255, v2 = base[j + 2] + b * gain[j + 2] / 255;
+        if (ll) { const h = ll[i]; if (h) { v0 = ll1(v0, h); v1 = ll1(v1, h); v2 = ll1(v2, h); } }
         out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
     }
     return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : quick ? 70 : 84, effort: quick ? 0 : 2 }).toBuffer();
@@ -172,7 +179,7 @@ KEYS.forEach((k) => {
         u: [r(f.u[0]), r(f.u[1]), r(f.u[2] - f.u[0] * nx)], v: [r(f.v[0]), r(f.v[1]), r(f.v[2] - f.v[0] * nx)],
         bb: BBOX[k] || [0, 0, 1, 1],
         /* version of the case lighting, so the light pictures below can be cached for good */
-        lv: crypto.createHash('md5').update(file(k, 'base.webp')).update(file(k, 'gain.webp')).digest('hex').slice(0, 10)
+        lv: crypto.createHash('md5').update(file(k, 'base.webp')).update(file(k, 'gain.webp')).update(hasLL(k) ? file(k, 'll.webp') : '').digest('hex').slice(0, 10)
     };
 });
 /* the case's outline, small and soft: lets the Creator keep a moving sticker inside the case */
@@ -187,12 +194,13 @@ function light(key, white) {
     const id = key + (white ? 'w' : 'b');
     if (LIGHT.has(id)) return LIGHT.get(id);
     const p = (async () => {
-        const { W, H, base, gain } = await viewData(key, 0, true);
+        const { W, H, base, gain, ll } = await viewData(key, 0, true);
         const out = Buffer.allocUnsafe(W * H * 3);
         const clear = key[0] === '4';
         for (let j = 0, n = W * H * 3; j < n; j++) {
             /* a Clear Case in "white" is the phone with white ink printed over the case back */
-            const v = clear ? (white ? base[j] * (1 - Math.min(1, gain[j] / 248)) + gain[j] : base[j]) : base[j] + (white ? gain[j] : 0);
+            let v = clear ? (white ? base[j] * (1 - Math.min(1, gain[j] / 248)) + gain[j] : base[j]) : base[j] + (white ? gain[j] : 0);
+            if (ll && ll[(j / 3) | 0]) v = ll1(v, ll[(j / 3) | 0]);
             out[j] = v > 255 ? 255 : v;
         }
         return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: 86, effort: 3 }).toBuffer();
