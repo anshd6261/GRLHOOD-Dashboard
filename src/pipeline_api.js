@@ -471,6 +471,9 @@ function mountPipeline(app) {
         const d = await gql(`mutation($files:[FileCreateInput!]!){ fileCreate(files:$files){ files{ id fileStatus } userErrors{ field message } } }`, { files });
         fail(d.fileCreate.userErrors, 'file create');
         const ids = d.fileCreate.files.map((f) => f.id);
+        /* wait:false hands the ids straight back; the page then asks /files/status,
+           so no request sits open while Shopify processes a big print file */
+        if (req.body.wait === false) return { ids };
         const started = Date.now();
         let nodes = [];
         for (;;) {
@@ -481,6 +484,12 @@ function mountPipeline(app) {
             await sleep(1200);
         }
         return { files: nodes };
+    }));
+    r.get('/files/status', h(async (req) => {
+        const ids = String(req.query.ids || '').split(',').filter(Boolean).slice(0, 50);
+        if (!ids.length) return { files: [] };
+        const q = await gql(`query($ids:[ID!]!){ nodes(ids:$ids){ id ... on GenericFile{ url fileStatus } ... on MediaImage{ fileStatus image{ url } } } }`, { ids });
+        return { files: q.nodes.map((n, i) => n ? { id: n.id, status: n.fileStatus, url: n.url || (n.image ? n.image.url : '') } : { id: ids[i], status: 'MISSING', url: '' }) };
     }));
     r.post('/files/delete', h(async (req) => {
         const ids = (req.body.ids || []).filter(Boolean);

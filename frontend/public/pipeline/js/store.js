@@ -121,7 +121,7 @@
     base() { return (settings.get().apiBase || '').replace(/\/+$/, ''); },
     /* a dropped connection is not an answer, so these are safe to send again */
     retriable(method, path) {
-      return method === 'GET' || /^\/(staged|state|status|products|product\/media$|product\/create$|product\/details$|dropbox\/token$)/.test(path);
+      return method === 'GET' || /^\/(staged|state|status|products|files$|product\/media$|product\/create$|product\/details$|dropbox\/token$)/.test(path);
     },
     async call(method, path, body) {
       const s = settings.get();
@@ -193,10 +193,23 @@
     /* stage + register as Shopify Files; returns [{id,url}] */
     async saveFiles(files, onProgress) {
       const urls = await this.stage(files, 'FILE', onProgress);
-      const j = await this.post('/files', { files: files.map((f, i) => ({ resourceUrl: urls[i], filename: f.name, contentType: 'FILE' })) });
-      const bad = j.files.filter((f) => f.status !== 'READY' || !f.url);
-      if (bad.length) throw new Error('Shopify did not finish processing ' + bad.length + ' file(s)');
-      return j.files;
+      const j = await this.post('/files', { wait: false, files: files.map((f, i) => ({ resourceUrl: urls[i], filename: f.name, contentType: 'FILE' })) });
+      if (j.files) {   /* an older server waits itself */
+        const bad = j.files.filter((f) => f.status !== 'READY' || !f.url);
+        if (bad.length) throw new Error('Shopify did not finish processing ' + bad.length + ' file(s)');
+        return j.files;
+      }
+      /* short status checks, each one safe to repeat, until Shopify has every file */
+      const started = Date.now();
+      let list = [];
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        try { list = (await this.get('/files/status?ids=' + encodeURIComponent(j.ids.join(',')))).files; }
+        catch (e) { if (!e.offline || Date.now() - started > 240000) throw e; continue; }
+        if (list.some((f) => f.status === 'FAILED')) throw new Error('Shopify could not process ' + list.filter((f) => f.status === 'FAILED').length + ' file(s)');
+        if (list.length === j.ids.length && list.every((f) => f.status === 'READY' && f.url)) return list;
+        if (Date.now() - started > 240000) throw new Error('Shopify did not finish processing the files in 4 minutes');
+      }
     }
   };
 
