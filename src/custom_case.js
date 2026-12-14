@@ -119,7 +119,7 @@ async function sendToNbe(sku, printUrl, filename) {
 
     const got = await axios.get(printUrl, { responseType: 'arraybuffer', timeout: 60000 });
     const bytes = Buffer.from(got.data);
-    /* a Clear Case print keeps its transparency, so it is a PNG; every other case is a JPEG */
+    /* print files are PNG (older ones JPEG): send whichever it is with the right name and type */
     const kind = sniff(bytes);
     if (!kind || (kind.ext !== 'jpg' && kind.ext !== 'png')) throw new Error('the stored print file is not a JPEG or PNG');
 
@@ -242,8 +242,12 @@ function mountCustomCase(app) {
             print.kind = { ext: 'png', mime: 'image/png' };
         }
         const preview = fromBase64(req.body.preview, MAX_PREVIEW, 'The preview');
-        /* Clear Case prints come as PNG (the clear parts stay transparent); all others as JPEG */
         if (print.kind.ext !== 'jpg' && print.kind.ext !== 'png') throw new Error('The print file must be a JPEG or PNG');
+        /* every print file is kept as a PNG: Clear Case with its real transparency, the others flattened on the case colour */
+        if (print.kind.ext === 'jpg') {
+            print.buf = await require('sharp')(print.buf).png({ compressionLevel: 6 }).toBuffer();
+            print.kind = { ext: 'png', mime: 'image/png' };
+        }
 
         const sku = newSku();
         const model = clean(req.body.model, 60);

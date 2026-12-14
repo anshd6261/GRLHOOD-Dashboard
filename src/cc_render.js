@@ -217,8 +217,16 @@ async function joinAlpha(jpg, alphaPng) {
     const rgb = await img.removeAlpha().raw().toBuffer();
     const am = await sharp(alphaPng).resize(W, H, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
     const out = Buffer.allocUnsafe(W * H * 4);
-    for (let q = 0; q < W * H; q++) { out[q * 4] = rgb[q * 3]; out[q * 4 + 1] = rgb[q * 3 + 1]; out[q * 4 + 2] = rgb[q * 3 + 2]; out[q * 4 + 3] = am[q]; }
-    return sharp(out, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer();
+    /* the colours came flattened on white: take the white back out so soft edges keep their own colour */
+    for (let q = 0; q < W * H; q++) {
+        const al = am[q], o = q * 4;
+        out[o + 3] = al;
+        if (al === 0) { out[o] = out[o + 1] = out[o + 2] = 0; continue; }
+        if (al === 255) { out[o] = rgb[q * 3]; out[o + 1] = rgb[q * 3 + 1]; out[o + 2] = rgb[q * 3 + 2]; continue; }
+        const f = 255 / al, w = 255 - al;
+        for (let c = 0; c < 3; c++) { const v = (rgb[q * 3 + c] - w) * f; out[o + c] = v < 0 ? 0 : v > 255 ? 255 : Math.round(v); }
+    }
+    return sharp(out, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 6 }).toBuffer();
 }
 
 module.exports = { render, VIEWS, newArtId, warm, mask, light, joinAlpha };
