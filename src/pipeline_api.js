@@ -698,9 +698,23 @@ function mountPipeline(app) {
             id: pid, tags: colors.concat(extraTags), descriptionHtml: bodyHtml,
             seo: { title: seoTitle, description: seoDesc }, metafields: mfs
         };
-        if (handle) input.handle = handle;
+        /* a handle another product already has gets a number on the end (-2, -3 …) instead of stopping the publish */
+        if (handle) {
+            let cand = handle;
+            for (let n = 2; n < 60; n++) {
+                const q = await gql(`query($h:String!){ productByIdentifier(identifier:{ handle:$h }){ id } }`, { h: cand });
+                const owner = q.productByIdentifier && q.productByIdentifier.id;
+                if (!owner || owner === pid) break;
+                cand = handle + '-' + n;
+            }
+            input.handle = cand;
+        }
         if (b.status === 'ACTIVE' || b.status === 'DRAFT') input.status = b.status;
-        const d = await gql(`mutation($p:ProductUpdateInput!){ productUpdate(product:$p){ userErrors{ field message } } }`, { p: input });
+        let d = await gql(`mutation($p:ProductUpdateInput!){ productUpdate(product:$p){ userErrors{ field message } } }`, { p: input });
+        if (input.handle && (d.productUpdate.userErrors || []).some((e) => /handle/i.test((e.field || []).join(' ') + ' ' + e.message))) {
+            input.handle = handle + '-' + (sku || Date.now().toString(36));
+            d = await gql(`mutation($p:ProductUpdateInput!){ productUpdate(product:$p){ userErrors{ field message } } }`, { p: input });
+        }
         fail(d.productUpdate.userErrors, 'product details');
         /* verify what landed; retry the filter metafields once if they are missing */
         const read = () => gql(`query($id:ID!){ product(id:$id){ tags handle onlineStoreUrl seo{ title description }
