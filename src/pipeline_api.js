@@ -658,7 +658,7 @@ function mountPipeline(app) {
         const variants = pv.product.variants.nodes;
         const vm = [];
         for (const spec of VARIANTS) {
-            const v = variants.filter((x) => x.title.includes(spec.title))[0];
+            const v = variants.filter((x) => x.title.includes(spec.title) && !/·\s*Duo\b/.test(x.title))[0];   // iPhone Duo twins carry no photos
             if (!v) continue;
             const hit = views.filter((u) => spec.match(norm(u.name)))[0];
             /* sent twice? an image already on its variant is not appended again */

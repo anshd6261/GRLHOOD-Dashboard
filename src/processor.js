@@ -393,6 +393,8 @@ const cleanModelName = (rawModel, brand, noteAttributes = []) => {
 
 const mapCategory = (rawCategory) => {
     if (!rawCategory) return '';
+    // iPhone Duo twins ("Double Armoured · Duo") are the same case type for the supplier
+    rawCategory = String(rawCategory).replace(/\s*·\s*Duo\b/i, '');
 
     const lower = rawCategory.toLowerCase();
 

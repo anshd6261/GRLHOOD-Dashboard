@@ -114,11 +114,12 @@ async function buildFeed() {
   for (;;) {
     const r = await gql(`query($c:String){products(first:8,after:$c,query:"status:active"){pageInfo{hasNextPage endCursor}
       nodes{id title handle description productType
-        variants(first:10){nodes{id title price compareAtPrice availableForSale image{url} selectedOptions{name value}}}
+        variants(first:60){nodes{id title price compareAtPrice availableForSale image{url} selectedOptions{name value}}}
         featuredMedia{... on MediaImage{image{url}}}
         media(first:120){nodes{alt ... on MediaImage{image{url}}}}}}}`, { c: cursor });
     for (const p of r.products.nodes) {
       if (SKIP.has(p.handle)) continue;
+      p.variants.nodes = p.variants.nodes.filter((x) => !/·\s*Duo\b/.test(x.title)); // hidden iPhone Duo twins never go to ads
       p.title = niceTitle(p.title);
       let v = p.variants.nodes.find((x) => TOUGH.test(x.title));
       const clear = !v;
