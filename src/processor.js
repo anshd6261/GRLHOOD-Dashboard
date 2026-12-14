@@ -212,6 +212,10 @@ const processOrders = (orders, gstRate = 18, rtoMap = {}, senseRiskMap = {}) => 
                     // model = `${model} Suction Sticky Grip`; // TODO: Confirm if user wants this suffix
                 }
 
+            } else if (/^airpods\b/i.test(rawCategory) || /airpods case/i.test(item.title || '')) {
+                // AirPods case: the variant is the AirPods model ("AirPods Pro / Pro 2")
+                category = 'AirPods Case';
+                model = String(rawCategory).replace(/\s*·\s*Duo\b/i, '').trim();
             } else {
                 // Regular Phone Case Logic
                 // Try to find model info in attributes. 
