@@ -91,6 +91,7 @@
   /* ------------------------------------------------- what the editor asks of its page */
   window.GRLCC = {
     bagLabel: 'Save to Designs', busyLabel: 'Saving the case',
+    readPaste: (dt) => UI.readPaste(dt),
     key: () => D.viewId,
     views: () => D.V,
     slide: () => null,

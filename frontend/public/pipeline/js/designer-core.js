@@ -1270,8 +1270,20 @@ function build(){
   });
   on(D, 'paste', function(e){
     if(!isOpen || !e.clipboardData) return;
-    var it = Array.prototype.slice.call(e.clipboardData.items || []).filter(function(x){ return x.type && x.type.indexOf('image/') === 0; })[0];
-    if(it){ e.stopPropagation(); addFiles([it.getAsFile()]); }
+    var dt = e.clipboardData;
+    var imgs = Array.prototype.slice.call(dt.items || []).filter(function(x){ return x.kind === 'file' && x.type && x.type.indexOf('image/') === 0; });
+    var typing = e.target && e.target.matches && e.target.matches('input, textarea, [contenteditable]');
+    if(typing && !imgs.length) return;
+    /* the page's own reader (GRLCC.readPaste) also takes copied files, image links and images copied from web pages */
+    if(CC && CC.readPaste){
+      e.preventDefault(); e.stopPropagation();
+      Promise.resolve(CC.readPaste(dt)).then(function(m){
+        var fl = m ? Array.from(m.values ? m.values() : m) : [];
+        if(fl.length) addFiles(fl); else if(!typing) toast('Nothing on the clipboard that can be used as a photo');
+      }, function(){ toast('That image could not be pasted. Save it and drop it in instead.'); });
+      return;
+    }
+    if(imgs.length){ e.stopPropagation(); addFiles(imgs.map(function(x){ return x.getAsFile(); })); }
   }, true);
   commit();
 }
