@@ -119,12 +119,14 @@ async function sendToNbe(sku, printUrl, filename) {
 
     const got = await axios.get(printUrl, { responseType: 'arraybuffer', timeout: 60000 });
     const bytes = Buffer.from(got.data);
-    if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error('the stored print file is not a JPEG');
+    /* a Clear Case print keeps its transparency, so it is a PNG; every other case is a JPEG */
+    const kind = sniff(bytes);
+    if (!kind || (kind.ext !== 'jpg' && kind.ext !== 'png')) throw new Error('the stored print file is not a JPEG or PNG');
 
     const FormData = require('form-data');
     const form = new FormData();
     form.append('name', sku);
-    form.append('image', bytes, { filename: filename || (sku + '.jpg'), contentType: 'image/jpeg' });
+    form.append('image', bytes, { filename: (filename || sku + '.jpg').replace(/\.(jpe?g|png)$/i, '') + '.' + kind.ext, contentType: kind.mime });
     const up = await axios.post(base + '/api/external/vendor-images/', form, {
         headers: Object.assign({ 'X-Customer-Api-Key': key }, form.getHeaders()),
         timeout: 60000, maxBodyLength: Infinity, maxContentLength: Infinity, validateStatus: () => true
@@ -162,7 +164,8 @@ function mountCustomCase(app) {
     };
 
     /* /CUSTOM CASES/December 2026/2026-12-12/GRLC-1234 - iPhone 17 Pro - Double Armoured/ */
-    async function toDropbox(sku, model, caseType, printBuf, preview) {
+    async function toDropbox(sku, model, caseType, printBuf, preview, ext) {
+        ext = ext || 'jpg';
         if (!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET)) return null;
         const now = new Date(Date.now() + 330 * 60000); /* India time */
         const month = now.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }) + ' ' + now.getUTCFullYear();
@@ -174,10 +177,10 @@ function mountCustomCase(app) {
         const info = [
             'SKU: ' + sku, 'Phone: ' + (model || '-'), 'Case: ' + (caseType || '-'),
             'Saved: ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' IST', '',
-            sku + '_PRINT.jpg is the file to print.'
+            sku + '_PRINT.' + ext + ' is the file to print.' + (ext === 'png' ? ' Clear Case: the transparent parts stay clear.' : '')
         ].join('\n');
         await Promise.all([
-            dropbox.uploadFile(token, dir + '/' + sku + '_PRINT.jpg', printBuf),
+            dropbox.uploadFile(token, dir + '/' + sku + '_PRINT.' + ext, printBuf),
             dropbox.uploadFile(token, dir + '/' + sku + '_PREVIEW.' + preview.kind.ext, preview.buf),
             dropbox.uploadFile(token, dir + '/' + sku + ' details.txt', Buffer.from(info, 'utf-8'))
         ]);
@@ -232,8 +235,15 @@ function mountCustomCase(app) {
        the bag, the order and NBE will all use for this one case. */
     r.post('/design', limit, h(async (req) => {
         const print = fromBase64(req.body.print, MAX_PRINT, 'The print file');
+        /* Clear Case: the JPEG arrives with its transparency as a separate grey PNG; join them */
+        if (req.body.printAlpha) {
+            const al = fromBase64(req.body.printAlpha, 3 * 1024 * 1024, 'The print transparency');
+            print.buf = await require('./cc_render').joinAlpha(print.buf, al.buf);
+            print.kind = { ext: 'png', mime: 'image/png' };
+        }
         const preview = fromBase64(req.body.preview, MAX_PREVIEW, 'The preview');
-        if (print.kind.ext !== 'jpg') throw new Error('The print file must be a JPEG');
+        /* Clear Case prints come as PNG (the clear parts stay transparent); all others as JPEG */
+        if (print.kind.ext !== 'jpg' && print.kind.ext !== 'png') throw new Error('The print file must be a JPEG or PNG');
 
         const sku = newSku();
         const model = clean(req.body.model, 60);
@@ -241,9 +251,9 @@ function mountCustomCase(app) {
 
         /* Shopify Files (for the bag and the order) and the Dropbox copy go up together */
         const [printFile, previewFile, box] = await Promise.all([
-            putFile(print.buf, sku + '_PRINT.jpg', 'image/jpeg'),
+            putFile(print.buf, sku + '_PRINT.' + print.kind.ext, print.kind.mime),
             putFile(preview.buf, sku + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
-            toDropbox(sku, model, caseType, print.buf, preview).catch((e) => {
+            toDropbox(sku, model, caseType, print.buf, preview, print.kind.ext).catch((e) => {
                 console.warn('[CUSTOM] dropbox', sku, e.message); return null;
             })
         ]);

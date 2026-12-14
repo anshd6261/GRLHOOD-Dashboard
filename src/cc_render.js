@@ -74,17 +74,35 @@ function viewData(key, w, card) {
 /* the shopper's picture, kept a short while so a drag only sends numbers */
 const ART = new Map();
 const ART_MAX = 60;
-async function putArt(id, b64, once) {
+async function putArt(id, b64, once, alphaB64) {
     const buf = Buffer.from(String(b64).replace(/^data:[^,]+,/, ''), 'base64');
+    /* a Clear Case design comes as a JPEG plus a grey picture of its transparency (much smaller than a PNG) */
+    const abuf = alphaB64 ? Buffer.from(String(alphaB64).replace(/^data:[^,]+,/, ''), 'base64') : null;
+    if (abuf && abuf.length > 2 * 1024 * 1024) throw new Error('The picture is too large');
     if (!buf.length || buf.length > 3 * 1024 * 1024) throw new Error('The picture is too large');
     const img = sharp(buf).rotate();
     const meta = await img.metadata();
     if (!meta.width || !meta.height) throw new Error('That picture could not be read');
     const k = Math.min(1, 1200 / Math.max(meta.width, meta.height));
     const A = Math.max(1, Math.round(meta.width * k)), B = Math.max(1, Math.round(meta.height * k));
-    const data = await img.resize(A, B, { fit: 'fill' }).flatten({ background: '#ffffff' }).removeAlpha().raw().toBuffer();
-    if (once) return { data, A, B, t: Date.now() };
-    ART.set(id, { data, A, B, t: Date.now() });
+    /* RGB flattened on white (what every opaque case uses) plus the alpha on its own, which only
+       the Clear Case views need: there the phone shows through wherever the design is empty */
+    const raw = await img.resize(A, B, { fit: 'fill' }).ensureAlpha().raw().toBuffer();
+    if (abuf) {
+        const am = await sharp(abuf).resize(A, B, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+        for (let q = 0; q < A * B; q++) raw[q * 4 + 3] = am[q];
+    }
+    const n = A * B, data = Buffer.allocUnsafe(n * 3);
+    let al = null;
+    for (let q = 0; q < n; q++) {
+        const t = raw[q * 4 + 3];
+        if (t < 255 && !al) { al = Buffer.alloc(n, 255); }
+        if (al) al[q] = t;
+        const f = t / 255, wf = (1 - f) * 255;
+        data[q * 3] = raw[q * 4] * f + wf; data[q * 3 + 1] = raw[q * 4 + 1] * f + wf; data[q * 3 + 2] = raw[q * 4 + 2] * f + wf;
+    }
+    if (once) return { data, al, A, B, t: Date.now() };
+    ART.set(id, { data, al, A, B, t: Date.now() });
     if (ART.size > ART_MAX) { const old = [...ART.entries()].sort((a, b) => a[1].t - b[1].t)[0]; ART.delete(old[0]); }
     return ART.get(id);
 }
@@ -95,8 +113,8 @@ async function render(o) {
     const id = String(o.id || '').slice(0, 64);
     if (!/^[a-z0-9_-]{6,64}$/i.test(id)) throw new Error('Bad picture id');
     /* the Case Creator sends a new picture with every change: draw it, do not keep it */
-    let art = o.tmp && o.art ? await putArt(id, o.art, true) : ART.get(id);
-    if (!art && o.art) art = await putArt(id, o.art);
+    let art = o.tmp && o.art ? await putArt(id, o.art, true, o.alpha) : ART.get(id);
+    if (!art && o.art) art = await putArt(id, o.art, false, o.alpha);
     if (!art) { const e = new Error('need-art'); e.code = 409; throw e; }
     art.t = Date.now();
     /* cards are small and flat; a quick frame (while the finger moves) is half size with the bend */
@@ -104,7 +122,9 @@ async function render(o) {
     const w = card ? Math.max(80, Math.min(400, +o.w || 180)) : quick ? Math.max(240, Math.min(900, +o.w)) : 0;
     const V = await viewData(key, w, card);
     const zoom = Math.max(1, Math.min(3, +o.zoom || 1)), cx = Math.max(0, Math.min(1, +o.cx || 0.5)), cy = Math.max(0, Math.min(1, isFinite(+o.cy) ? +o.cy : 0.5));
-    const { W, H, base, gain, map, sw, sh } = V, { data: a, A, B } = art;
+    const { W, H, base, gain, map, sw, sh } = V, { data: a, al, A, B } = art;
+    /* Clear Case (keys 4xx): gain is the case-back mask times the print's light; the phone shows through */
+    const clear = key[0] === '4';
     /* the picture fills the print slot (cover), then zoom and position, as the print file does */
     const k = Math.max(sw / A, sh / B) * zoom, ox = cx * sw - A * k / 2, oy = cy * sh - B * k / 2;
     const out = Buffer.allocUnsafe(W * H * 3);
@@ -113,7 +133,7 @@ async function render(o) {
         if (sx < 0) sx = 0; else if (sx > sw - 1) sx = sw - 1;
         if (sy < 0) sy = 0; else if (sy > sh - 1) sy = sh - 1;
         const ax = (sx - ox) / k - 0.5, ay = (sy - oy) / k - 0.5;
-        let r = 255, g = 255, b = 255;
+        let r = 255, g = 255, b = 255, t = 0;
         if (ax > -1 && ay > -1 && ax < A && ay < B) {
             const x0 = Math.floor(ax), y0 = Math.floor(ay), tx = ax - x0, ty = ay - y0;
             const xa = x0 < 0 ? 0 : x0, xb = x0 + 1 > A - 1 ? A - 1 : x0 + 1, ya = y0 < 0 ? 0 : y0, yb = y0 + 1 > B - 1 ? B - 1 : y0 + 1;
@@ -122,8 +142,16 @@ async function render(o) {
             r = a[p00] * w00 + a[p10] * w10 + a[p01] * w01 + a[p11] * w11;
             g = a[p00 + 1] * w00 + a[p10 + 1] * w10 + a[p01 + 1] * w01 + a[p11 + 1] * w11;
             b = a[p00 + 2] * w00 + a[p10 + 2] * w10 + a[p01 + 2] * w01 + a[p11 + 2] * w11;
+            if (clear) t = al ? (al[p00 / 3] * w00 + al[p10 / 3] * w10 + al[p01 / 3] * w01 + al[p11 / 3] * w11) / 255 : 1;
         }
         const j = i * 3;
+        if (clear) {
+            /* ink = the design times its alpha (undo the white flattening); the phone fades out under it */
+            const m = gain[j] / 248, k2 = 1 - t * (m > 1 ? 1 : m), wf = (1 - t) * 255;
+            const c0 = base[j] * k2 + (r - wf) * gain[j] / 255, c1 = base[j + 1] * k2 + (g - wf) * gain[j + 1] / 255, c2 = base[j + 2] * k2 + (b - wf) * gain[j + 2] / 255;
+            out[j] = c0 > 255 ? 255 : c0 < 0 ? 0 : c0; out[j + 1] = c1 > 255 ? 255 : c1 < 0 ? 0 : c1; out[j + 2] = c2 > 255 ? 255 : c2 < 0 ? 0 : c2;
+            continue;
+        }
         const v0 = base[j] + r * gain[j] / 255, v1 = base[j + 1] + g * gain[j + 1] / 255, v2 = base[j + 2] + b * gain[j + 2] / 255;
         out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
     }
@@ -159,7 +187,12 @@ function light(key, white) {
     const p = (async () => {
         const { W, H, base, gain } = await viewData(key, 0, true);
         const out = Buffer.allocUnsafe(W * H * 3);
-        for (let j = 0, n = W * H * 3; j < n; j++) { const v = base[j] + (white ? gain[j] : 0); out[j] = v > 255 ? 255 : v; }
+        const clear = key[0] === '4';
+        for (let j = 0, n = W * H * 3; j < n; j++) {
+            /* a Clear Case in "white" is the phone with white ink printed over the case back */
+            const v = clear ? (white ? base[j] * (1 - Math.min(1, gain[j] / 248)) + gain[j] : base[j]) : base[j] + (white ? gain[j] : 0);
+            out[j] = v > 255 ? 255 : v;
+        }
         return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: 86, effort: 3 }).toBuffer();
     })();
     p.catch(() => LIGHT.delete(id));
@@ -175,4 +208,15 @@ async function warm(keys) {
     return ks;
 }
 
-module.exports = { render, VIEWS, newArtId, warm, mask, light };
+/* a Clear Case print file: the JPEG and its transparency joined back into one PNG */
+async function joinAlpha(jpg, alphaPng) {
+    const img = sharp(jpg).rotate(), meta = await img.metadata();
+    const W = meta.width, H = meta.height;
+    const rgb = await img.removeAlpha().raw().toBuffer();
+    const am = await sharp(alphaPng).resize(W, H, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+    const out = Buffer.allocUnsafe(W * H * 4);
+    for (let q = 0; q < W * H; q++) { out[q * 4] = rgb[q * 3]; out[q * 4 + 1] = rgb[q * 3 + 1]; out[q * 4 + 2] = rgb[q * 3 + 2]; out[q * 4 + 3] = am[q]; }
+    return sharp(out, { raw: { width: W, height: H, channels: 4 } }).png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer();
+}
+
+module.exports = { render, VIEWS, newArtId, warm, mask, light, joinAlpha };
