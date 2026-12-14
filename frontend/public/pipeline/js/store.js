@@ -436,7 +436,9 @@
   function viewState(T, view, opt) {
     const o = opt || {}, rig = T.rig, tpl = T.tpl;
     const vis = Object.assign({}, view.vis);
-    const dev = o.device || rig.device.selected;
+    /* Glass and Slim Snap views show a black phone unless a colour was picked for this product */
+    const blackPhone = /glass|snap/i.test(view.case || '') ? rig.device.colors.filter((c) => /black/i.test(c))[0] : '';
+    const dev = o.device || blackPhone || rig.device.selected;
     if (dev) {
       for (const gidd of rig.device.groups) {
         const g = tpl.layer(gidd);

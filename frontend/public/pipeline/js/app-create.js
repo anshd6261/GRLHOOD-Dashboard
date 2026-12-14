@@ -224,6 +224,14 @@
     if (!C.handleTouched) C.handle = autoHandle();
     if (!C.seoTouched) { C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); }
     if (!C.descTouched) C.descriptionHtml = buildDescription(S.T);
+    /* a case whose artwork has all been swapped out is a new design, not an edit of the old one */
+    if (C.savedId) {
+      const was = await G.designs.get(C.savedId);
+      let old = [];
+      try { old = was ? JSON.parse(was.state).layers.map((l) => l.id).filter((x) => x !== MARK_ID) : []; } catch (e) { old = []; }
+      const now = C.layers.filter((L) => !isMark(L)).map((L) => L.id);
+      if (old.length && !old.some((x) => now.indexOf(x) >= 0)) C.savedId = '';
+    }
     const id = C.savedId || ('d' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     for (const L of C.layers) if (isMark(L) || !(await G.designs.art.has(id, L.id))) await G.designs.art.put(id, L.id, await pngOf(L.img));
     let thumb = null; try { thumb = await thumbOf(); } catch (e) { /* a thumbnail is a nicety */ }
@@ -237,7 +245,7 @@
       publishedAt: (prev && prev.publishedAt) || 0, sku: (prev && prev.sku) || '', admin: (prev && prev.admin) || '',
       createdAt: (prev && prev.createdAt) || Date.now()
     });
-    C.savedId = id;
+    C.savedId = id; C.savedSnap = snapshot();
     noteBatch(id, C.title.trim());
     if (!quiet) toast('Saved to Designs', 'ok');
     return id;
@@ -259,7 +267,7 @@
     }
     await hydrate(rec);
     C = fresh(); restore(rec.state);
-    C.savedId = id; C.step = 1; noteBatch(id, (rec.title || '').trim());
+    C.savedId = id; C.savedSnap = snapshot(); C.step = 1; noteBatch(id, (rec.title || '').trim());
     C.palette = C.layers[0] ? paletteOf(C.layers[0].img) : [];
     hist.past.length = 0; hist.future.length = 0; hist.on = false;
     UI.go('create');
@@ -393,8 +401,24 @@
   async function switchTo(id) {
     if (C.running || id === C.savedId) return;
     const step = C.step;
-    if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
+    /* an unchanged case is already saved: switching does not write it again */
+    if (liveLayers().length && C.title.trim() && !(C.savedId && C.savedSnap === snapshot())) noteBatch(await saveDesign(true), C.title.trim());
     if (await openDesign(id)) { C.step = Math.min(step, 4); UI.render(); }
+  }
+  /* takes one case out of the queue; its saved design stays in Designs */
+  async function dropFromBatch(id) {
+    if (C.running) return;
+    const i = batch.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    if (id === C.savedId && liveLayers().length && C.title.trim()) await saveDesign(true);
+    batch.splice(i, 1);
+    if (id === C.savedId) {
+      const next = batch[Math.min(i, batch.length - 1)];
+      const step = C.step;
+      if (next && await openDesign(next.id)) { C.step = Math.min(step, 4); UI.render(); return; }
+      startFresh(); return;
+    }
+    UI.render();
   }
   function startFresh() {
     C = fresh(); hist.past.length = 0; hist.future.length = 0; hist.on = false;
@@ -600,76 +624,140 @@
   function designStep(T) {
     const keys = G.slotKeys(T.rig);
     if (!keys.length) return h('div', { class: 'note' }, 'No design slot. Mark one in Mockups › Slots & colours.');
-    if (keys.indexOf(C.slot) < 0) C.slot = G.slotKeys(T.rig, 'primary')[0] || keys[0];
+    C.slot = G.slotKeys(T.rig, 'primary')[0] || keys[0];
+    if (!C.link) { C.link = true; linkSlots(T); }
     if (!C.layers.some((l) => l.id === C.sel)) C.sel = C.layers.length ? C.layers[C.layers.length - 1].id : '';
     const views = G.previewOrder(chosenOrAll(T));
     if (!views.some((v) => v.id === C.pv)) C.pv = proView(views);
     const sel = () => C.layers.filter((l) => l.id === C.sel)[0];
     const P = () => placeOf(C.slot, C.sel);
     let size = T.tpl.slotSize(C.slot);
-    const cv = h('canvas'), pv = h('canvas', { width: 8, height: 10 });
-    const stage = h('div', { class: 'stage checker', tabindex: '0' }, cv);
-    const hint = h('span', { class: 'hint' }, 'Drag to move · corners resize · the stem above rotates · scroll to zoom · arrows nudge');
+    const onCase = designMode === 'case';
+    const cv = h('canvas'), pv = h('canvas', { width: 8, height: 10 }), ov = h('canvas', { class: 'ov' });
+    const stage = h('div', { class: 'stage ' + (onCase ? 'onCase' : 'checker'), tabindex: '0' }, onCase ? pv : cv, ov);
+    const hint = h('span', { class: 'hint' }, 'Drag to move · corners resize · the stem rotates · scroll to zoom · arrows nudge');
     let raf = 0, pvTimer = 0, pvFull = 0;
     const HGRAB = 15, HROT = 30;
-    /* the selected layer's box, in the units k and m are given in */
-    const boxIn = (k, m) => {
-      const L = sel();
+    /* where the print slot sits in the preview, from the last render */
+    let geom = (pvCache && pvCache.key === pvKey() && pvCache.boxes) || null;
+    /* the preview shows the case, not the whole mockup canvas: cropped to the print slot plus a margin */
+    const cropKey = () => T.rec.id + '|' + C.pv + '|' + C.slot;
+    const fullCrop = { x: 0, y: 0, w: T.tpl.W, h: T.tpl.H };
+    const crop = () => (onCase && cropCache[cropKey()]) || fullCrop;
+    const learnCrop = () => {
+      const q = slotQuad(); if (!q) return false;
+      const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]];
+      let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const pad = 0.07 * Math.max(x1 - x0, y1 - y0);
+      x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(T.tpl.W, x1 + pad); y1 = Math.min(T.tpl.H, y1 + pad);
+      const c = { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) }, o = cropCache[cropKey()];
+      if (o && o.x === c.x && o.y === c.y && o.w === c.w && o.h === c.h) return false;
+      cropCache[cropKey()] = c; return true;
+    };
+    /* draws a rendered mockup (at render scale sc) into the preview, cropped */
+    const showPv = (out, sc) => {
+      const c = crop();
+      pv.width = Math.max(1, Math.round(c.w * sc)); pv.height = Math.max(1, Math.round(c.h * sc));
+      pv.getContext('2d').drawImage(out, c.x * sc, c.y * sc, c.w * sc, c.h * sc, 0, 0, pv.width, pv.height);
+    };
+    function pvKey() { return [C.rev, C.pv, C.device, C.bg, C.slot].join('|'); }
+    const slotQuad = () => {
+      if (!geom) return null;
+      const mine = geom.filter((b) => G.placeKey(T.rig, b.key) === C.slot);
+      if (!mine.length) return null;
+      const area = (q) => Math.abs((q[2] - q[0]) * (q[7] - q[1]) - (q[6] - q[0]) * (q[3] - q[1]));
+      return mine.reduce((a, b) => (area(b.q) > area(a.q) ? b : a)).q;
+    };
+    /* slot units -> css px inside the stage */
+    const toScreen = (sx, sy) => {
+      const W = stage.clientWidth || 520;
+      if (!onCase) {
+        const k = W / (size.w * (1 + 2 * MARGIN)), m = MARGIN * size.w * k;
+        return [sx * k + m, sy * k + m];
+      }
+      const q = slotQuad(); if (!q) return null;
+      const c = crop(), u = sx / size.w, v = sy / size.h, k = W / c.w;
+      const x = (1 - u) * (1 - v) * q[0] + u * (1 - v) * q[2] + u * v * q[4] + (1 - u) * v * q[6];
+      const y = (1 - u) * (1 - v) * q[1] + u * (1 - v) * q[3] + u * v * q[5] + (1 - u) * v * q[7];
+      return [(x - c.x) * k, (y - c.y) * k];
+    };
+    /* a css-px movement -> slot units (the slot's axes as they lie in the preview) */
+    const toSlot = (dx, dy) => {
+      const o = toScreen(0, 0), ux = toScreen(size.w, 0), vy = toScreen(0, size.h);
+      if (!o || !ux || !vy) return [0, 0];
+      const a = (ux[0] - o[0]) / size.w, c = (ux[1] - o[1]) / size.w, b = (vy[0] - o[0]) / size.h, d = (vy[1] - o[1]) / size.h;
+      const det = a * d - b * c || 1;
+      return [(d * dx - b * dy) / det, (-c * dx + a * dy) / det];
+    };
+    const cssPerSlot = () => { const o = toScreen(0, 0), u = toScreen(size.w, 0); return o && u ? Math.hypot(u[0] - o[0], u[1] - o[1]) / size.w : 1; };
+    /* the selected layer's box on screen: centre, four corners, the rotate stem */
+    const box = (Lx) => {
+      const L = Lx || sel();
       if (!L || !L.img) return null;
+      const p = placeOf(C.slot, L.id);
+      const base = p.fit === 'contain' ? Math.min(size.w / L.img.width, size.h / L.img.height) : Math.max(size.w / L.img.width, size.h / L.img.height);
+      const s2 = base * (p.scale || 1), hw = L.img.width * s2 / 2, hh = L.img.height * s2 / 2, r = (p.rot || 0) * Math.PI / 180;
+      const cx = size.w / 2 + p.dx, cy = size.h / 2 + p.dy, cos = Math.cos(r), sin = Math.sin(r);
+      const at2 = (x, y) => toScreen(cx + x * cos - y * sin, cy + x * sin + y * cos);
+      const c = at2(0, 0); if (!c) return null;
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map((q) => at2(q[0] * hw, q[1] * hh));
+      const top = at2(0, -hh), n = Math.hypot(top[0] - c[0], top[1] - c[1]) || 1;
+      const stem = [top[0] + (top[0] - c[0]) / n * HROT, top[1] + (top[1] - c[1]) / n * HROT];
+      return { c, corners, top, stem };
+    };
+    const drawOverlay = () => {
+      const W = stage.clientWidth, H = stage.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (!W || !H) return;
+      ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr);
+      const x = ov.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
       const p = P();
-      const base = p.fit === 'contain'
-        ? Math.min(size.w / L.img.width, size.h / L.img.height)
-        : Math.max(size.w / L.img.width, size.h / L.img.height);
-      const s2 = base * (p.scale || 1) * k;
-      return { cx: (size.w / 2 + p.dx) * k + m, cy: (size.h / 2 + p.dy) * k + m,
-               hw: L.img.width * s2 / 2, hh: L.img.height * s2 / 2, rot: (p.rot || 0) * Math.PI / 180, k };
+      if (!onCase) {
+        /* centre guides on the flat print area */
+        const a = toScreen(0, 0), z = toScreen(size.w, size.h);
+        x.setLineDash([6, 6]); x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1; x.beginPath();
+        if (!p.dx) { x.moveTo((a[0] + z[0]) / 2, 0); x.lineTo((a[0] + z[0]) / 2, H); }
+        if (!p.dy) { x.moveTo(0, (a[1] + z[1]) / 2); x.lineTo(W, (a[1] + z[1]) / 2); }
+        x.stroke(); x.setLineDash([]);
+      }
+      const b = box(); if (!b) return;
+      x.lineWidth = 1.25; x.strokeStyle = 'rgba(243,198,213,.95)';
+      x.beginPath(); b.corners.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.closePath(); x.stroke();
+      x.beginPath(); x.moveTo(b.top[0], b.top[1]); x.lineTo(b.stem[0], b.stem[1]); x.stroke();
+      const dot = (q) => { x.beginPath(); x.arc(q[0], q[1], 7, 0, Math.PI * 2); x.fillStyle = '#f3c6d5'; x.fill(); x.lineWidth = 1; x.strokeStyle = 'rgba(10,8,12,.85)'; x.stroke(); };
+      b.corners.forEach(dot); dot(b.stem);
     };
-    const corner = (b, sx, sy) => {
-      const x = sx * b.hw, y = sy * b.hh, c = Math.cos(b.rot), s2 = Math.sin(b.rot);
-      return [b.cx + x * c - y * s2, b.cy + x * s2 + y * c];
-    };
-    const rotPoint = (b, stem) => [b.cx + (b.hh + stem) * Math.sin(b.rot), b.cy - (b.hh + stem) * Math.cos(b.rot)];
     const drawStage = () => {
+      if (onCase) return;
       const cssW = stage.clientWidth || 520, dpr = Math.min(2, window.devicePixelRatio || 1);
       const k = cssW * dpr / (size.w * (1 + 2 * MARGIN)), m = MARGIN * size.w * k, sw = size.w * k, sh = size.h * k;
       cv.width = Math.round(sw + 2 * m); cv.height = Math.round(sh + 2 * m);
       const x = cv.getContext('2d'), d = draft();
       const items = G.slotItems(d, C.slot);
       x.save(); x.globalAlpha = 0.2; x.translate(m, m);
-      items.forEach((it) => { if (!it.img) return; const p = Object.assign({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false }, it.place); const base = p.fit === 'contain' ? Math.min(size.w / it.img.width, size.h / it.img.height) : Math.max(size.w / it.img.width, size.h / it.img.height); const s2 = base * (p.scale || 1) * k; x.save(); x.translate((size.w / 2 + p.dx) * k, (size.h / 2 + p.dy) * k); if (p.rot) x.rotate(p.rot * Math.PI / 180); x.scale(p.flipX ? -s2 : s2, s2); x.drawImage(it.img, -it.img.width / 2, -it.img.height / 2); x.restore(); });
+      items.forEach((it) => { if (!it.img) return; const p = Object.assign({ fit: 'cover', scale: 1, dx: 0, dy: 0, rot: 0, flipX: false }, it.place); const base = p.fit === 'contain' ? Math.min(size.w / it.img.width, size.h / it.img.height) : Math.max(size.w / it.img.width, size.h / it.img.height); const s2 = base * (p.scale || 1) * k; x.save(); x.translate((size.w / 2 + p.dx) * k, (size.h / 2 + p.dy) * k); x.rotate((p.rot || 0) * Math.PI / 180); if (p.flipX) x.scale(-1, 1); x.drawImage(it.img, -it.img.width * s2 / 2, -it.img.height * s2 / 2, it.img.width * s2, it.img.height * s2); x.restore(); });
       x.restore();
       x.clearRect(m, m, sw, sh);
       x.drawImage(E.makeDesignCanvas(size, items, k, { bg: C.slotBg[C.slot] || '', adj: C.designAdj }), m, m, sw, sh);
       x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(255,255,255,.75)'; x.strokeRect(m, m, sw, sh);
-      const p = P();
-      x.setLineDash([6 * dpr, 6 * dpr]); x.strokeStyle = 'rgba(255,255,255,.35)'; x.beginPath();
-      if (!p.dx) { x.moveTo(m + sw / 2, 0); x.lineTo(m + sw / 2, cv.height); }
-      if (!p.dy) { x.moveTo(0, m + sh / 2); x.lineTo(cv.width, m + sh / 2); }
-      x.stroke(); x.setLineDash([]);
-      /* handles: drag a corner to resize, the stem above to rotate */
-      const b = boxIn(k, m);
-      if (b) {
-        x.save(); x.translate(b.cx, b.cy); x.rotate(b.rot);
-        x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(243,198,213,.95)';
-        x.strokeRect(-b.hw, -b.hh, b.hw * 2, b.hh * 2);
-        x.beginPath(); x.moveTo(0, -b.hh); x.lineTo(0, -b.hh - HROT * dpr); x.stroke();
-        const dot = (px, py) => {
-          x.beginPath(); x.arc(px, py, 7 * dpr, 0, Math.PI * 2);
-          x.fillStyle = '#f3c6d5'; x.fill();
-          x.lineWidth = Math.max(1, dpr); x.strokeStyle = 'rgba(10,8,12,.85)'; x.stroke();
-        };
-        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach((c) => dot(c[0] * b.hw, c[1] * b.hh));
-        dot(0, -b.hh - HROT * dpr);
-        x.restore();
-      }
     };
     /* while the hand moves the preview is drawn small (still with the Displace map and the
-       lighting), then once at full sharpness when it stops */
+       lighting), then once at full sharpness when it stops; an unchanged design reuses the
+       last picture, so a click that changes nothing redraws nothing */
     const drawPreview = (quick) => {
+      if (!onCase) return;
       const v = views.filter((x) => x.id === C.pv)[0];
       if (!v) return;
-      const t = performance.now(), full = G.pvScale(T, 560);
-      paint(pv, E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T, quick ? 0.45 : undefined), bg: C.bg, device: C.device }), { scale: quick ? Math.min(0.4, full) : full }));
+      const key = pvKey();
+      if (!quick && pvCache && pvCache.key === key && pvCache.w >= (stage.clientWidth || 0)) {
+        geom = pvCache.boxes; showPv(pvCache.canvas, pvCache.sc); drawOverlay(); return;
+      }
+      const t = performance.now(), full = G.pvScale(T, (stage.clientWidth || 560) * T.tpl.W / crop().w), sc = quick ? Math.min(0.4, full) : full;
+      const out = E.render(T.tpl, G.viewState(T, v, { slots: previewSlots(T, quick ? 0.45 : undefined), bg: C.bg, device: C.device }), { scale: sc });
+      geom = (out.stats && out.stats.slotBoxes) || geom;
+      if (learnCrop()) { fitStage(); if (!quick) { setTimeout(() => drawPreview(false), 0); } }
+      showPv(out, sc);
+      if (!quick) pvCache = { key, canvas: out, sc, boxes: geom, w: stage.clientWidth || 0 };
+      drawOverlay();
       perf(quick ? 'quick' : 'full', t);
     };
     const ctl = {};
@@ -682,44 +770,43 @@
     };
     const changed = () => {
       C.rev++; C.result = null; linkSlots(T); sync(); mark();
-      cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { const t = performance.now(); drawStage(); perf('stage', t); });
-      clearTimeout(pvTimer); pvTimer = setTimeout(() => drawPreview(true), 40);
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { const t = performance.now(); drawStage(); drawOverlay(); perf('stage', t); });
+      clearTimeout(pvTimer); pvTimer = setTimeout(() => drawPreview(true), onCase ? 16 : 40);
       clearTimeout(pvFull); pvFull = setTimeout(() => drawPreview(false), 420);
     };
     /* pointer: a handle resizes or rotates, otherwise the drag moves; two fingers pinch */
     const pts = new Map();
     let drag = null, pinch = null, handle = null;
-    const cssBox = () => {
-      const cssW = stage.clientWidth || 520;
-      const k = cssW / (size.w * (1 + 2 * MARGIN));
-      return boxIn(k, MARGIN * size.w * k);
-    };
-    const at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const at = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const hitTest = (e) => {
-      const b = cssBox();
-      if (!b) return null;
+      const b = box(); if (!b) return null;
       const p = at(e);
-      const rp = rotPoint(b, HROT);
-      if (Math.hypot(p[0] - rp[0], p[1] - rp[1]) <= HGRAB) return { kind: 'rot', b };
-      const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-      for (let i = 0; i < 4; i++) {
-        const c = corner(b, cs[i][0], cs[i][1]);
-        if (Math.hypot(p[0] - c[0], p[1] - c[1]) <= HGRAB) return { kind: 'scale', b };
-      }
+      if (Math.hypot(p[0] - b.stem[0], p[1] - b.stem[1]) <= HGRAB) return { kind: 'rot', b };
+      for (const c of b.corners) if (Math.hypot(p[0] - c[0], p[1] - c[1]) <= HGRAB) return { kind: 'scale', b };
       return null;
     };
-    const cssPerSlot = () => (stage.clientWidth || 520) / (size.w * (1 + 2 * MARGIN));
     const dist = () => { const a = [...pts.values()]; return Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) || 1; };
+    /* a press on another layer's artwork picks that layer (the top one wins) */
+    const inside = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    let picked = false;
     stage.addEventListener('pointerdown', (e) => {
+      stage.focus({ preventScroll: true });
       stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 1 && !hitTest(e)) {
+        const pt = at(e), cur = box();
+        if (!(cur && inside(pt, cur.corners))) {
+          const top = C.layers.slice().reverse().filter((L) => L.on !== false && L.id !== C.sel).find((L) => { const b = box(L); return b && inside(pt, b.corners); });
+          if (top) { C.sel = top.id; picked = true; sync(); drawOverlay(); }
+        }
+      }
       if (pts.size === 1) {
         const hit = hitTest(e);
         if (hit) {
           const p = at(e);
           handle = Object.assign({}, hit, {
             scale0: P().scale, rot0: P().rot || 0,
-            d0: Math.max(1, Math.hypot(p[0] - hit.b.cx, p[1] - hit.b.cy)),
-            a0: Math.atan2(p[1] - hit.b.cy, p[0] - hit.b.cx) * 180 / Math.PI
+            d0: Math.max(1, Math.hypot(p[0] - hit.b.c[0], p[1] - hit.b.c[1])),
+            a0: Math.atan2(p[1] - hit.b.c[1], p[0] - hit.b.c[0]) * 180 / Math.PI
           });
           drag = null;
         } else drag = { x: e.clientX, y: e.clientY, dx: P().dx, dy: P().dy };
@@ -727,15 +814,19 @@
       if (pts.size === 2) { pinch = { d: dist(), s: P().scale }; drag = null; handle = null; }
     });
     stage.addEventListener('pointermove', (e) => {
-      if (!pts.has(e.pointerId)) return;
+      if (!pts.has(e.pointerId)) {
+        const hit = hitTest(e);
+        stage.style.cursor = hit ? (hit.kind === 'rot' ? 'grab' : 'nwse-resize') : '';
+        return;
+      }
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       if (pinch && pts.size === 2) { P().scale = clamp(pinch.s * dist() / pinch.d, 0.05, 8); return changed(); }
       if (handle) {
-        const p = at(e), b = handle.b;
+        const p = at(e), c = handle.b.c;
         if (handle.kind === 'scale') {
-          P().scale = clamp(handle.scale0 * Math.hypot(p[0] - b.cx, p[1] - b.cy) / handle.d0, 0.05, 8);
+          P().scale = clamp(handle.scale0 * Math.hypot(p[0] - c[0], p[1] - c[1]) / handle.d0, 0.05, 8);
         } else {
-          let r = handle.rot0 + (Math.atan2(p[1] - b.cy, p[0] - b.cx) * 180 / Math.PI - handle.a0);
+          let r = handle.rot0 + (Math.atan2(p[1] - c[1], p[0] - c[0]) * 180 / Math.PI - handle.a0);
           if (e.shiftKey) r = Math.round(r / 15) * 15;
           r = ((r + 180) % 360 + 360) % 360 - 180;
           if (Math.abs(r) < 3) r = 0;
@@ -744,19 +835,14 @@
         return changed();
       }
       if (!drag) return;
-      const k = cssPerSlot();
-      let dx = drag.dx + (e.clientX - drag.x) / k, dy = drag.dy + (e.clientY - drag.y) / k;
-      if (Math.abs(dx) < 6 / k) dx = 0;
-      if (Math.abs(dy) < 6 / k) dy = 0;
+      const d = toSlot(e.clientX - drag.x, e.clientY - drag.y), snap = 6 / cssPerSlot();
+      let dx = drag.dx + d[0], dy = drag.dy + d[1];
+      if (Math.abs(dx) < snap) dx = 0;
+      if (Math.abs(dy) < snap) dy = 0;
       P().dx = Math.round(dx); P().dy = Math.round(dy);
       changed();
     });
-    stage.addEventListener('pointermove', (e) => {
-      if (drag || pinch || handle) return;
-      const hit = hitTest(e);
-      stage.style.cursor = hit ? (hit.kind === 'rot' ? 'grab' : 'nwse-resize') : '';
-    });
-    const up = (e) => { pts.delete(e.pointerId); drag = null; pinch = null; handle = null; };
+    const up = (e) => { pts.delete(e.pointerId); drag = null; pinch = null; handle = null; if (picked && !pts.size) { picked = false; UI.render(); } };
     stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
     stage.addEventListener('wheel', (e) => { e.preventDefault(); P().scale = clamp(P().scale * Math.exp(-e.deltaY * 0.0012), 0.05, 8); changed(); }, { passive: false });
     stage.addEventListener('keydown', (e) => {
@@ -846,43 +932,63 @@
     })();
 
     let tab = designTab;
-    const panelBody = h('div');
+    const panelBody = h('div', { class: 'tabbody' });
     const drawPanel = () => {
       designTab = tab;
       panelBody.replaceChildren(
-        tab === 'Transform' ? transform
+        tab === 'Move' ? transform
           : tab === 'Layer colour' ? adjustPanel(() => (sel() || { }).adj || defAdj(), () => { C.rev++; changed(); })
-            : adjustPanel(() => C.designAdj, () => { C.rev++; changed(); }));
+            : tab === 'GRL mark' ? markCard
+              : adjustPanel(() => C.designAdj, () => { C.rev++; changed(); }));
     };
-    const panelTabs = seg(['Transform', 'Layer colour', 'Whole design'], tab, (t) => { tab = t; drawPanel(); });
+    if (['Move', 'Layer colour', 'Whole design', 'GRL mark'].indexOf(tab) < 0) tab = 'Move';
+    const panelTabs = seg([['Move', 'Move'], ['Layer colour', 'Colour'], ['Whole design', 'Whole'], ['GRL mark', 'Mark']], tab, (t) => { tab = t; drawPanel(); });
     drawPanel();
 
-    const right = h('aside', { class: 'rail' },
-      h('div', { class: 'pic checker' }, pv),
-      views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; drawPreview(); }, 'in sm') : null,
-      keys.length > 1 ? h('div', { class: 'row between' },
-        seg(keys.map((k) => [k, T.rig.slots[k].role === 'primary' ? 'Main' : 'Second']), C.slot, (k) => { C.slot = k; UI.render(); }),
-        h('label', { class: 'row small', style: { gap: '8px', cursor: 'pointer' } },
-          (() => { const t = h('button', { class: 'tog' + (C.link ? ' on' : ''), onclick: () => { C.link = !C.link; t.classList.toggle('on', C.link); if (C.link) changed(); } }); return t; })(), 'Same on both')) : null,
+    const left = h('div', { class: 'stagewrap' },
+      h('div', { class: 'row between stagebar' },
+        seg([['case', 'On the case'], ['flat', 'Print area']], designMode, (m) => { designMode = m; UI.render(); }),
+        views.length > 1 ? UI.select(views.map((v) => [v.id, v.name]), C.pv, (id) => { C.pv = id; drawPreview(); }, 'in sm') : null),
+      stage, hint);
+    /* every print area follows the main one (C.link), so there is nothing to switch here */
+    const right = h('aside', { class: 'rail dsg' },
       h('div', { class: 'card flat stack s' }, h('span', { class: 'lab' }, 'Layers'), layerRows,
         UI.dropZone('Add image', h('span', null, 'drop, click or paste'), addArt, { accept: 'image/*', multiple: true, small: true, paste: true })),
-      markCard,
-      h('div', { class: 'card flat stack s' }, panelTabs, panelBody),
+      h('div', { class: 'card flat stack s tabcard' }, panelTabs, panelBody),
       h('button', { class: 'btn pri wide', onclick: () => go(2) }, 'Choose the views'));
 
     const mine = ++gen;
-    requestAnimationFrame(() => { if (mine !== gen) return; size = T.tpl.slotSize(C.slot); fitStage(); sync(); drawStage(); drawPreview(); });
-    /* the stage is as big as the shorter of the column and the window allows */
+    /* the case is as big as the column and the window allow */
     const fitStage = () => {
-      const ar = size.w / size.h;
-      stage.style.maxWidth = Math.round(Math.max(240, Math.min(560, (window.innerHeight - 350) * ar))) + 'px';
+      const ar = onCase ? crop().w / crop().h : size.w / size.h;
+      const main = stage.closest('.main');
+      let room = window.innerHeight - 250;
+      if (main && stage.isConnected) {
+        const top = stage.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+        room = main.clientHeight - top - 56;
+      }
+      stage.style.maxWidth = Math.round(Math.max(260, Math.min(onCase ? 820 : 560, room * ar))) + 'px';
+      /* the controls column ends where the window does; only its own body scrolls */
+      if (main && right.isConnected && window.innerWidth > 1080) {
+        const rt = right.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+        right.style.maxHeight = Math.max(320, main.clientHeight - rt - 24) + 'px';
+      }
     };
-    const onResize = () => { if (!document.body.contains(stage)) return window.removeEventListener('resize', onResize); fitStage(); drawStage(); };
+    requestAnimationFrame(() => {
+      if (mine !== gen) return;
+      size = T.tpl.slotSize(C.slot); fitStage(); sync(); drawStage();
+      if (onCase && pvCache && pvCache.key === pvKey()) { geom = pvCache.boxes; showPv(pvCache.canvas, pvCache.sc); drawOverlay(); if (pvCache.w < stage.clientWidth) setTimeout(() => drawPreview(false), 30); }
+      else { drawOverlay(); setTimeout(() => { if (mine === gen) drawPreview(false); }, 0); }
+    });
+    const onResize = () => { if (!document.body.contains(stage)) return window.removeEventListener('resize', onResize); fitStage(); drawStage(); drawOverlay(); };
     window.addEventListener('resize', onResize);
     fitStage();
-    return h('div', { class: 'split wide-left' }, h('div', { class: 'stagewrap' }, stage, hint), right);
+    return h('div', { class: 'split dsplit' }, left, right);
   }
-  let designTab = 'Transform';
+  let designMode = 'case';
+  let pvCache = null;
+  const cropCache = {};
+  let designTab = 'Move';
   /* the preview opens on the iPhone 17 Pro mockup when the mockup has one */
   function proView(views) {
     const v = G.previewOrder(views)[0];
@@ -904,7 +1010,7 @@
     const cards = [];
     const section = (title, note, items) => {
       if (!items.length) return null;
-      const grid = h('div', { class: 'grid gauto' });
+      const grid = h('div', { class: 'grid gauto vgrid' });
       items.forEach((v) => {
         const cv = h('canvas', { width: 8, height: 10 });
         const card = h('div', { class: 'vcard pick' + (C.viewIds.has(v.id) ? ' on' : ''), onclick: () => {
@@ -917,7 +1023,7 @@
       return h('section', { class: 'stack s' }, h('div', { class: 'secthead' }, h('h3', null, title), h('span', { class: 'dim small' }, note)), grid);
     };
     const gal = all.filter((v) => v.kind !== 'model'), mod = G.previewOrder(all.filter((v) => v.kind === 'model'));
-    const left = h('div', { class: 'stack big' },
+    const left = h('div', { class: 'stack' },
       section('Phone models', mod.length + ' available · newest first · 13 Pro to 16 Pro use the gallery views', mod),
       section('Gallery views', gal.length + ' available', gal));
     const renderAll = () => {
@@ -936,18 +1042,17 @@
       setTimeout(stepFn, 0);
     };
     const rig = T.rig;
-    const side = h('aside', { class: 'rail' },
-      h('div', { class: 'stack s' },
-        h('div', { class: 'row between' }, h('span', { class: 'lab' }, 'Selected'), count),
-        h('div', { class: 'row wrap' },
+    /* one bar on top instead of a side column, so the cards get the whole width */
+    const bar = h('div', { class: 'vbar' },
+      h('span', { class: 'lab' }, 'Selected'), count,
+      h('div', { class: 'row', style: { gap: '6px' } },
         h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(all.map((v) => v.id)); UI.render(); } }, 'All'),
-        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(gal.map((v) => v.id)); UI.render(); } }, 'Gallery only'),
-        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(mod.map((v) => v.id)); UI.render(); } }, 'Models only'))),
-      rig.device.colors.length ? h('div', { class: 'stack s' }, h('span', { class: 'lab' }, 'Phone colour'),
-        h('div', { class: 'chips' }, rig.device.colors.map((c) => h('button', { class: 'chip' + ((C.device || rig.device.selected) === c ? ' on' : ''), onclick: () => { C.device = c; C.result = null; UI.render(); } }, c)))) : null,
+        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(gal.map((v) => v.id)); UI.render(); } }, 'Gallery'),
+        h('button', { class: 'btn sm ghost', onclick: () => { C.viewIds = new Set(mod.map((v) => v.id)); UI.render(); } }, 'Models')),
+      rig.device.colors.length ? UI.select([['', 'Phone: auto']].concat(rig.device.colors.map((c) => [c, 'Phone: ' + c])), C.device || '', (c) => { C.device = c; C.result = null; UI.render(); }, 'in sm') : null,
       nxt);
     syncCount(); renderAll();
-    return h('div', { class: 'split wide-left' }, left, side);
+    return h('div', { class: 'stack s' }, bar, left);
   }
 
   // ---------------------------------------------------------- step 3
@@ -1153,7 +1258,7 @@
     const count1 = () => { const n = C.seoTitle.length; c1.textContent = n + ' / 68'; c1.className = 'cnt ' + (n > 68 ? 'bad' : n < 35 ? 'warn' : 'ok'); };
     const count2 = () => { const n = C.seoDescription.length; c2.textContent = n + ' / 230'; c2.className = 'cnt ' + (n > 230 ? 'bad' : n < 110 ? 'warn' : 'ok'); };
     count1(); count2();
-    const descIn = h('textarea', { class: 'in mono', rows: '10', oninput: (e) => { C.descriptionHtml = e.target.value; C.descTouched = true; } });
+    const descIn = h('textarea', { class: 'in mono', rows: '5', oninput: (e) => { C.descriptionHtml = e.target.value; C.descTouched = true; } });
     descIn.value = C.descriptionHtml;
     const serpUrl = h('div', { class: 'serp-url' }, 'grlhood.in › products › ' + (C.handle || '…'));
     const serpTitle = h('div', { class: 'serp-title' }, C.seoTitle || autoSeoTitle());
@@ -1169,15 +1274,12 @@
     };
 
     const redraw = () => { C.result = null; };
-    const left = h('div', { class: 'stack big' },
-      h('section', { class: 'card stack' },
-        h('div', { class: 'secthead' }, h('h3', null, 'Tags & collections'), h('span', { class: 'sub' }, 'These drive the storefront filters')),
+    const tagsCard = h('div', { class: 'stack' },
         field('Case colour', tagField('colors', C.colors, () => { redraw(); refreshSeo(); }), 'The colour tag the Clear / colour filter reads.'),
         field('Design style', tagField('styles', C.styles, () => { redraw(); refreshSeo(); })),
         field('Collection', tagField('groups', C.groups, () => { redraw(); refreshSeo(); })),
-        field('Extra tags', h('input', { class: 'in', placeholder: 'comma separated, optional', value: C.tags.join(', '), oninput: (e) => { C.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } }), 'Added to the product on top of the colour tag.')),
-      h('section', { class: 'card stack' },
-        h('div', { class: 'secthead' }, h('h3', null, 'Search engine'), h('span', { class: 'sub' }, 'What Google shows and indexes')),
+        field('Extra tags', h('input', { class: 'in', placeholder: 'comma separated, optional', value: C.tags.join(', '), oninput: (e) => { C.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } }), 'Added to the product on top of the colour tag.'));
+    const seoCard = h('div', { class: 'stack' },
         h('div', { class: 'serp' }, serpUrl, serpTitle, serpDesc),
         h('label', { class: 'field' }, h('span', { class: 'row between' }, 'Page title', c1), seoTitleIn),
         h('label', { class: 'field' }, h('span', { class: 'row between' }, 'Meta description', c2), seoDescIn),
@@ -1185,7 +1287,15 @@
         field('Description shown on the page', descIn, 'HTML. Written from the name, style and colour; edit it freely.'),
         h('div', { class: 'row wrap' },
           h('button', { class: 'btn sm ghost', onclick: () => { C.descTouched = false; C.descriptionHtml = buildDescription(T); descIn.value = C.descriptionHtml; toast('Description rewritten', 'ok'); } }, 'Rewrite description'),
-          h('button', { class: 'btn sm ghost', onclick: () => { C.seoTouched = false; C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } }, 'Rewrite title & meta'))));
+          h('button', { class: 'btn sm ghost', onclick: () => { C.seoTouched = false; C.seoTitle = autoSeoTitle(); C.seoDescription = autoSeoDesc(); seoTitleIn.value = C.seoTitle; seoDescIn.value = C.seoDescription; count1(); count2(); } }, 'Rewrite title & meta')));
+    let dtab = detailsTab;
+    const dbody = h('div');
+    const drawD = () => { detailsTab = dtab; dbody.replaceChildren(dtab === 'seo' ? seoCard : tagsCard); };
+    drawD();
+    const left = h('section', { class: 'card stack' },
+      h('div', { class: 'row between wrap' }, seg([['tags', 'Tags & collections'], ['seo', 'Search & page']], dtab, (v) => { dtab = v; drawD(); }),
+        h('span', { class: 'sub' }, 'Store filters · what Google shows')),
+      dbody);
 
     const sh = sharpness(T);
     const side = h('aside', { class: 'rail' },
@@ -1203,6 +1313,7 @@
     return h('div', { class: 'split wide-left' }, left, side);
   }
 
+  let detailsTab = 'tags';
   // ---------------------------------------------------------- step 5
   function publishStep(T) {
     const views = chosen(T);
@@ -1296,25 +1407,40 @@
     const steps = h('nav', { class: 'steps' }, STEPS.map((name, i) => h('button', { class: i === C.step ? 'on' : i < C.step ? 'past' : '', onclick: () => go(i) },
       h('span', { class: 'n' }, i < C.step ? UI.icon('check') : String(i + 1)), name)));
     const body = [artStep, designStep, viewsStep, finishStep, detailsStep, publishStep][C.step](T);
-    const strip = batch.length < 2 ? null : h('div', { class: 'batchbar' },
-      batch.map((b, i) => h('button', {
-        class: 'bchip' + (b.id === C.savedId ? ' on' : ''), disabled: C.running, type: 'button',
-        onclick: () => switchTo(b.id)
-      }, h('span', { class: 'bnum' }, String(i + 1)), h('span', { class: 'trunc' }, b.title || 'Untitled'))),
-      h('button', { class: 'bchip add', disabled: C.running, type: 'button', title: 'Start another case', onclick: async () => {
-        if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
-        const base = baseFrom(); startFresh(); Object.assign(C, base); UI.render();
-      } }, '+'),
-      h('button', { class: 'btn sm pri', disabled: C.running, type: 'button', onclick: async () => {
-        if (liveLayers().length && C.title.trim()) noteBatch(await saveDesign(true), C.title.trim());
-        if (UI.designsPublish) UI.designsPublish(batch.map((b) => b.id));
-      } }, 'Publish all ' + batch.length));
     const acts = h('div', { class: 'row', style: { gap: '10px' } },
       C.layers.length ? h('button', { class: 'btn', disabled: C.running, onclick: async () => { const id = await saveDesign(); if (id) { if (UI.designsReload) UI.designsReload(); UI.render(); } } }, C.savedId ? 'Save' : 'Save for later') : null,
       C.layers.length ? h('button', { class: 'btn ghost', onclick: () => { if (!C.running && confirm('Clear this product and start again?')) { batch = []; startFresh(); } } }, 'Start over') : null);
-    return page('Case Creator', C.title ? C.title : 'One artwork in, a full product out.',
-      C.layers.length ? acts : null,
+    /* the queue: every case open in this session, the one being edited lit up; + starts another */
+    const list = batch.slice();
+    if (C.layers.length && !list.some((b) => b.id === C.savedId)) list.push({ id: C.savedId || '', title: C.title.trim() || 'New case', cur: true });
+    const strip = !C.layers.length && !batch.length ? null : h('div', { class: 'batchbar' },
+      h('div', { class: 'bscroll', onwheel: (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.currentTarget.scrollLeft += e.deltaY; e.preventDefault(); } } }, list.map((b, i) => b.cur ? h('button', { class: 'bchip on', type: 'button', disabled: C.running },
+        h('span', { class: 'bnum' }, String(i + 1)), h('span', { class: 'trunc' }, b.title)) : h('button', {
+        class: 'bchip' + (b.id === C.savedId ? ' on' : ''), disabled: C.running, type: 'button',
+        onclick: () => switchTo(b.id)
+      }, h('span', { class: 'bnum' }, String(i + 1)), h('span', { class: 'trunc' }, b.title || 'Untitled'),
+        h('span', { class: 'bx', role: 'button', title: 'Take out of this queue (it stays in Designs)', onclick: (e) => { e.stopPropagation(); dropFromBatch(b.id); } }, '×')))),
+      list.length > 1 ? h('span', { class: 'bcount' }, (Math.max(0, list.findIndex((b) => b.cur || b.id === C.savedId)) + 1) + ' / ' + list.length) : null,
+      h('button', { class: 'bchip add', disabled: C.running, type: 'button', title: 'Start another case', onclick: async (e) => {
+        const btn = e.currentTarget; if (btn.disabled) return;
+        btn.disabled = true; btn.textContent = '…';
+        if (liveLayers().length && !C.title.trim()) C.title = 'Case ' + (batch.length + 1);
+        if (liveLayers().length) noteBatch(await saveDesign(true), C.title.trim());
+        const base = baseFrom(); startFresh(); Object.assign(C, base); UI.render();
+      } }, '+'),
+      list.length < 2 ? null : h('button', { class: 'btn sm pri', disabled: C.running, type: 'button', onclick: async () => {
+        if (liveLayers().length && !C.title.trim()) C.title = 'Case ' + (batch.length + 1);
+        if (liveLayers().length) noteBatch(await saveDesign(true), C.title.trim());
+        if (UI.designsPublish) UI.designsPublish(batch.map((b) => b.id));
+      } }, 'Publish all ' + list.length),
+      acts);
+    if (strip) requestAnimationFrame(() => { const on = strip.querySelector('.bchip.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+    if (C.step === 0) return page('Case Creator', C.title ? C.title : 'One artwork in, a full product out.', null,
       strip, steps, body);
+    /* past the artwork the header shrinks to one line, so the case gets the height */
+    return h('div', { class: 'cpage' },
+      h('div', { class: 'ctop' }, h('h2', { class: 'trunc' }, C.title || 'Untitled'), steps),
+      strip, body);
   };
   const prevChange = UI.onTemplateChange;
   UI.onTemplateChange = () => { prevChange && prevChange(); C.place = {}; C.viewIds = null; C.slot = ''; C.pv = ''; C.result = null; C.plan = {}; };

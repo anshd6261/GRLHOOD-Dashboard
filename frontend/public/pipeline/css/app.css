@@ -88,7 +88,7 @@ body::before {
   border-radius: var(--r-xl);
   border: 1px solid var(--line);
   background: linear-gradient(176deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .022));
-  backdrop-filter: blur(20px);
+  /* no backdrop blur: it sits on a soft gradient, where blur shows nothing but costs every repaint */
   box-shadow: 0 24px 60px -30px rgba(0, 0, 0, .9);
 }
 
@@ -157,7 +157,6 @@ body::before {
   border-radius: var(--r-xl);
   border: 1px solid var(--line);
   background: linear-gradient(176deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .016));
-  backdrop-filter: blur(20px);
   box-shadow: 0 24px 60px -30px rgba(0, 0, 0, .9);
   overflow: auto;
   overscroll-behavior: contain;
@@ -736,8 +735,7 @@ select.in { appearance: none; cursor: pointer; background-image: linear-gradient
   position: absolute;
   left: 10px;
   bottom: 10px;
-  background: rgba(10, 8, 12, .74);
-  backdrop-filter: blur(8px);
+  background: rgba(10, 8, 12, .8);
   color: #fff;
 }
 .vcard > .pic > .badge.pink { background: rgba(243, 198, 213, .9); color: var(--pink-ink); }
@@ -950,3 +948,68 @@ tr.sel td { background: var(--pink-soft); }
 .pbar.done i { background: var(--ok); }
 .pcard .pact { display: flex; flex-wrap: wrap; gap: 10px; }
 .pcard .kv { max-height: 520px; overflow: auto; }
+
+/* ---- Create › Design: the case preview is the editing surface */
+.dsplit { grid-template-columns: minmax(0, 1fr) 380px; gap: 40px; }
+.dsplit .stagewrap { width: 100%; }
+.stagebar { width: 100%; gap: 12px; }
+.stagebar .in { max-width: 260px; }
+.stage.onCase { background: #fff; cursor: grab; }
+.stage .ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.rail.dsg { gap: 16px; max-height: calc(100vh - 130px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.rail.dsg .card { padding: 20px; }
+.rail.dsg .layers { max-height: 216px; overflow-y: auto; }
+.rail.dsg .tabcard .seg { flex-wrap: wrap; }
+.rail.dsg .tabbody > .card { padding: 0; border: 0; background: none; }
+@media (max-width: 1280px) { .dsplit { grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; } }
+@media (max-width: 1080px) { .dsplit { grid-template-columns: minmax(0, 1fr); } .rail.dsg { max-height: none; overflow: visible; } }
+.bchip { padding-right: 8px; }
+.bchip .bx { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: 2px; border-radius: 999px; font-size: 16px; line-height: 1; color: inherit; opacity: .55; flex: none; }
+.bchip .bx:hover { opacity: 1; background: rgba(255, 255, 255, .12); }
+.bchip.on .bx:hover { background: rgba(0, 0, 0, .12); }
+.rail.dsg .tabcard .seg button { height: 36px; padding: 0 13px; font-size: 14px; }
+/* Create, past the artwork step: one compact header line */
+.cpage .ctop { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 18px; }
+.cpage .ctop h2 { font-size: 22px; font-weight: 600; letter-spacing: -.02em; max-width: 220px; }
+.cpage .ctop .steps { margin: 0; }
+.cpage .ctop .steps button { height: 40px; padding: 0 16px; font-size: 15px; }
+.cpage .ctop > .row { margin-left: auto; }
+.cpage .batchbar { margin-bottom: 18px; }
+.cpage .batchbar .bchip { padding-top: 6px; padding-bottom: 6px; }
+.rail.dsg .drop.sm { padding: 14px; flex-direction: row; gap: 10px; }
+.batchbar > .row:last-child { margin-left: auto; }
+/* the queue is one row however many cases it holds: chips scroll sideways, the actions stay put */
+.batchbar { flex-wrap: nowrap; }
+.batchbar .bscroll {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding: 2px 2px 6px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+          mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+}
+.batchbar .bscroll::-webkit-scrollbar { height: 6px; }
+.batchbar .bscroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 99px; }
+.batchbar .bscroll .bchip { flex: none; max-width: 190px; }
+.batchbar > .bchip.add, .batchbar > .btn, .batchbar > .bcount { flex: none; }
+.batchbar > .row:last-child { flex: none; margin-left: 4px; }
+.bcount { font-size: 13.5px; color: var(--mute); font-variant-numeric: tabular-nums; padding: 0 4px; }
+/* fewer screens to scroll: compact Design rail and Views grid */
+.rail.dsg .stack.m, .rail.dsg .stack.s { gap: 12px; }
+.rail.dsg .layers { max-height: 168px; }
+.rail.dsg .lrow { padding-top: 6px; padding-bottom: 6px; }
+.rail.dsg .slider { min-height: 30px; }
+.rail.dsg .field > span { font-size: 13px; }
+.vgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.vgrid .vcard .body { padding: 8px 10px; }
+.vgrid .vcard .body b { font-size: 13px; font-weight: 500; }
+.vgrid .vcard > .pic > .badge { font-size: 11px; padding: 3px 8px; left: 6px; bottom: 6px; }
+.main:has(.cpage) { padding-bottom: 28px; }
+.rail.dsg { max-height: none; }
+.vgrid { grid-template-columns: repeat(auto-fill, minmax(122px, 1fr)); gap: 10px; }
+.vbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--glass); }
+.vbar > b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+.vbar .in { width: auto; max-width: 300px; }
+.vbar > .btn.pri { margin-left: auto; width: auto; }
+.cpage .secthead h3 { font-size: 20px; }
+.vgrid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+.cpage .chips { gap: 8px; }
+.cpage .chips .chip { padding: 7px 14px; font-size: 14px; min-height: 0; height: auto; }
