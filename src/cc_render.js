@@ -142,7 +142,7 @@ async function render(o) {
             r = a[p00] * w00 + a[p10] * w10 + a[p01] * w01 + a[p11] * w11;
             g = a[p00 + 1] * w00 + a[p10 + 1] * w10 + a[p01 + 1] * w01 + a[p11 + 1] * w11;
             b = a[p00 + 2] * w00 + a[p10 + 2] * w10 + a[p01 + 2] * w01 + a[p11 + 2] * w11;
-            if (clear) t = al ? (al[p00 / 3] * w00 + al[p10 / 3] * w10 + al[p01 / 3] * w01 + al[p11 / 3] * w11) / 255 : 1;
+            if (clear || al) t = al ? (al[p00 / 3] * w00 + al[p10 / 3] * w10 + al[p01 / 3] * w01 + al[p11 / 3] * w11) / 255 : 1;
         }
         const j = i * 3;
         if (clear) {
@@ -152,6 +152,8 @@ async function render(o) {
             out[j] = c0 > 255 ? 255 : c0 < 0 ? 0 : c0; out[j + 1] = c1 > 255 ? 255 : c1 < 0 ? 0 : c1; out[j + 2] = c2 > 255 ? 255 : c2 < 0 ? 0 : c2;
             continue;
         }
+        /* a design made for the Clear Case shown on an opaque case: its empty parts take the default case colour */
+        if (al) { const f = 1 - t; r -= f * 196; g -= f * 196; b -= f * 191; }
         const v0 = base[j] + r * gain[j] / 255, v1 = base[j + 1] + g * gain[j + 1] / 255, v2 = base[j + 2] + b * gain[j + 2] / 255;
         out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
     }
