@@ -67,6 +67,19 @@ app.get('/api/my-ip', async (req, res) => {
 });
 
 // 1.5 Auth / Login Endpoint
+const SUPPLIER_USER = 'grlhood-nbe';
+const SUPPLIER_HASH = 'db87a0c92c2f2cfb48a150d2fd44cf95:80275893505f787e7028e69be48d86b33a8b906f8c1cd3ec6d87d416ece413cc';
+function supplierLoginOk(username, password) {
+    const nodeCrypto = require('crypto');
+    if (process.env.SUPPLIER_USERNAME && process.env.SUPPLIER_PASSWORD) {
+        return username === process.env.SUPPLIER_USERNAME && password === process.env.SUPPLIER_PASSWORD;
+    }
+    if (username !== SUPPLIER_USER || !password) return false;
+    const [salt, hash] = SUPPLIER_HASH.split(':');
+    const got = nodeCrypto.scryptSync(password, salt, 32);
+    return nodeCrypto.timingSafeEqual(got, Buffer.from(hash, 'hex'));
+}
+
 app.post('/api/login', (req, res) => {
     let { username, password } = req.body;
     username = (username || '').trim();
@@ -77,7 +90,9 @@ app.post('/api/login', (req, res) => {
         return res.json({ success: true, role: 'admin', token: 'mock-jwt-admin-token-7x9' });
     }
     
-    if (username === 'nextbige101' && password === 'nextbige101') {
+    // Supplier (NBE) login. The password is kept only as a salted scrypt hash.
+    // SUPPLIER_USERNAME / SUPPLIER_PASSWORD env vars, when set, take over.
+    if (supplierLoginOk(username, password)) {
         return res.json({ success: true, role: 'supplier', token: 'mock-jwt-supplier-token-2a4' });
     }
 
