@@ -141,9 +141,8 @@ async function buildFeed() {
       }
       // a case with no iPhone 17 Pro mockup (in any colour) stays out of every catalogue set, Slim Snap and Clear included
       if (!p.media.nodes.some((m) => m.image && /\[grl-model:17p-18p\]/i.test(m.alt || ''))) continue;
-      const imgs = clear ? [] : MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
-      // Tough Cases show only their iPhone 17 Pro mockup: a case without one stays out of the Tough catalogue
-      if (clear) for (const m of p.media.nodes) if (imgs.length < 3 && m.image && !/\[grl-model:/i.test(m.alt || '') && !imgs.includes(m.image.url)) imgs.push(m.image.url);
+      // Tough and Clear Cases both show only their iPhone 17 Pro mockup
+      const imgs = MODEL_ORDER.map((k) => byModel[k]).filter(Boolean);
       const rank = ranks[p.id] || 9999;
       const g = groups[p.id] ? [...groups[p.id]].sort() : [];
       const item = (v, kind, label, imgs, fallback) => {
