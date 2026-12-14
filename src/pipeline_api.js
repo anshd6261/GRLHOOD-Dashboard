@@ -528,7 +528,7 @@ function mountPipeline(app) {
             products: d.products.nodes.map((p) => {
                 const alts = p.media.nodes.map((m) => m.alt || '');
                 const models = {};
-                alts.forEach((a) => { const m = a.match(/\[grl-model:([^\]]+)\]/i); if (m) models[m[1].toLowerCase()] = (models[m[1].toLowerCase()] || 0) + 1; });
+                alts.forEach((a) => { const m = a.match(/\[grl-model:([^\]]+)\]/i), t = a.match(/\[grl-type:([^\]]+)\]/i); if (m) { const k = (t ? t[1].toLowerCase() + ':' : '') + m[1].toLowerCase(); models[k] = (models[k] || 0) + 1; } });
                 let design = null, groups = [];
                 try { design = p.design ? JSON.parse(p.design.value) : null; } catch (e) { design = null; }
                 try { groups = p.groups ? JSON.parse(p.groups.value) : []; } catch (e) { groups = []; }
@@ -617,7 +617,7 @@ function mountPipeline(app) {
                 const name = url.split('?')[0].split('/').pop();
                 const sku = (name.match(/^(\d{3,})__/) || [])[1] || '';
                 out.push({ id: m.id, position: out.length, alt, url, name, width: m.image ? m.image.width : 0, height: m.image ? m.image.height : 0,
-                    model: mm ? mm[1].toLowerCase() : '', color: cm ? cm[1] : '', sku });
+                    model: mm ? ((alt.match(/\[grl-type:([^\]]+)\]/i) || [])[1] ? alt.match(/\[grl-type:([^\]]+)\]/i)[1].toLowerCase() + ':' : '') + mm[1].toLowerCase() : '', color: cm ? cm[1] : '', sku });
             });
             cursor = d.product.media.pageInfo.hasNextPage ? d.product.media.pageInfo.endCursor : null;
         } while (cursor && guard++ < 10);
