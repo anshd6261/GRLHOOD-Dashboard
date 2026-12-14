@@ -217,6 +217,7 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - The flashlight button is grey glass (no colour accent); the torch icon is white with a subtle iridescent glow shown only when the torch is ON.
 - Flashlight toggle animates every visible card, one after another (100ms apart, quick and subtle).
 - No A–Z sort; Bestsellers is a sort option.
+- Bestsellers is a mix, not the raw ranking (`snippets/grl-best-mix.liquid`, used by `main-collection` and `grl-aesthetic-collection`): 2 real bestsellers, then 1 design from the last 60 days or tagged `grl-pick`, repeat; each block of 6 is reshuffled once a day so competitors can't read the exact order.
 - A `sort_by` in the link (Best Sellers link, home Best Sellers "View All" → `/collections/all?sort_by=best-selling`) keeps Shopify's own order; only the default gets the "Most relevant" mix and the FEATURED prefix (`collection.sort_by == blank`).
 - Filter drawer order: Color, Collection, Sort by, Design. Color and Design show two full rows, then "See more" opens the rest smoothly (`#fsx-seemore` script); chips with no products on the page are left out. Card colours come from the pipeline's `custom.grl_case_colors` list (`mc_cw`), so new colours filter too.
 - Product page price changes the moment a case type is tapped (`__grlInstantPrice` in `grlhood-model-selector.liquid`, from each card's `data-p` / `data-cp`); US/UK display prices stay with `grl-geo-pricing`.
