@@ -590,6 +590,15 @@ function mountPipeline(app) {
         return { mediaIds: d.productCreateMedia.media.map((m) => m.id) };
     }));
 
+    /* one quick look at whether the product's new images are processed; the page asks again until they are */
+    r.get('/product/media/status', h(async (req) => {
+        const pid = String(req.query.id || ''), ids = String(req.query.ids || '').split(',').filter(Boolean);
+        if (!pid) throw new Error('product id missing');
+        const d = await gql(`query($id:ID!){ product(id:$id){ media(first:250){ nodes{ id status } } } }`, { id: pid });
+        const nodes = d.product ? d.product.media.nodes : [];
+        const mine = ids.length ? nodes.filter((n) => ids.indexOf(n.id) > -1) : nodes;
+        return { ready: mine.length > 0 && mine.every((n) => n.status === 'READY'), failed: mine.filter((n) => n.status === 'FAILED').map((n) => n.id), total: mine.length, done: mine.filter((n) => n.status === 'READY').length };
+    }));
     /* every image of one product, in gallery order, with its model / colour tags */
     r.get('/product/media', h(async (req) => {
         const id = String(req.query.id || '');
@@ -643,15 +652,18 @@ function mountPipeline(app) {
         const pid = req.body.productId;
         const views = req.body.views || [];               // [{ name, mediaId }]
         const ids = views.map((v) => v.mediaId);
-        const wait = await waitForMedia(pid, ids, 40000);
-        const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ id title } } } }`, { id: pid });
+        /* noWait: the page has already watched the images become ready (/product/media/status) */
+        const wait = req.body.noWait ? { ready: true } : await waitForMedia(pid, ids, 40000);
+        const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ id title media(first:10){ nodes{ id } } } } } }`, { id: pid });
         const variants = pv.product.variants.nodes;
         const vm = [];
         for (const spec of VARIANTS) {
             const v = variants.filter((x) => x.title.includes(spec.title))[0];
             if (!v) continue;
             const hit = views.filter((u) => spec.match(norm(u.name)))[0];
-            if (hit) vm.push({ variantId: v.id, mediaIds: [hit.mediaId] });
+            /* sent twice? an image already on its variant is not appended again */
+            const has = ((v.media && v.media.nodes) || []).some((m) => hit && m.id === hit.mediaId);
+            if (hit && !has) vm.push({ variantId: v.id, mediaIds: [hit.mediaId] });
         }
         if (vm.length) {
             const d = await gql(`mutation($pid:ID!,$vm:[ProductVariantAppendMediaInput!]!){ productVariantAppendMedia(productId:$pid, variantMedia:$vm){ userErrors{ field message } } }`, { pid, vm });

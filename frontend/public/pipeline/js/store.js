@@ -121,7 +121,7 @@
     base() { return (settings.get().apiBase || '').replace(/\/+$/, ''); },
     /* a dropped connection is not an answer, so these are safe to send again */
     retriable(method, path) {
-      return method === 'GET' || /^\/(staged|state|status|products|files$|product\/media$|product\/create$|product\/details$|dropbox\/token$)/.test(path);
+      return method === 'GET' || /^\/(staged|state|status|products|files$|product\/media$|product\/create$|product\/details$|product\/heroes$|dropbox\/token$)/.test(path);
     },
     async call(method, path, body) {
       const s = settings.get();
@@ -896,8 +896,17 @@
       return 'SKU ' + j.sku + ' on ' + j.variants.length + ' variants';
     }));
     await soft('heroes', async () => {
-      const j = await api.post('/product/heroes', { productId: res.productId, views: res.images.filter((i) => i.view.kind !== 'model').map((i) => ({ name: i.view.case + ' ' + i.view.name, mediaId: i.mediaId })) });
-      if (!j.mediaReady) res.warnings.push('Shopify was still processing some images');
+      /* wait for Shopify with short checks that are safe to repeat, then attach in one quick call */
+      const heroIds = res.images.filter((i) => i.view.kind !== 'model').map((i) => i.mediaId).filter(Boolean);
+      const t0 = Date.now(); let st = { ready: false };
+      while (Date.now() - t0 < 90000) {
+        try { st = await api.get('/product/media/status?id=' + encodeURIComponent(res.productId) + '&ids=' + encodeURIComponent(heroIds.join(','))); } catch (e) { if (!e.offline) throw e; }
+        if (st.ready || (st.failed && st.failed.length)) break;
+        on('heroes', 'run', 'Shopify is processing the images' + (st.total ? ' (' + st.done + ' of ' + st.total + ')' : ''));
+        await new Promise((ok) => setTimeout(ok, 2000));
+      }
+      const j = await api.post('/product/heroes', { productId: res.productId, views: res.images.filter((i) => i.view.kind !== 'model').map((i) => ({ name: i.view.case + ' ' + i.view.name, mediaId: i.mediaId })) , noWait: true });
+      if (!st.ready) res.warnings.push('Shopify was still processing some images');
       return j.heroes + ' case types got their image';
     });
     await soft('print', async () => {
