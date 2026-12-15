@@ -498,13 +498,13 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
   // ═══ STEP 5: Bulk Ship ═══
   const fetchWallet = async () => {
     setWalletLoading(true);
-    try { const r = await axios.get(`${API_URL}/rapidshyp/wallet`); setWalletBalance(r.data?.balance); }
+    try { const r = await axios.get(`${API_URL}/shipping/wallet`); setWalletBalance(r.data?.balance); }
     catch { setWalletBalance(null); }
     finally { setWalletLoading(false); }
   };
   useEffect(() => { if ((step === 4 || step === 5) && walletBalance === null) fetchWallet(); }, [step]);
 
-  // ═══ Auto-approve unapproved orders in RapidShyp before shipping ═══
+  // ═══ Check every order is in Shiprocket (no approve step there) and get its shipment id ═══
   const handleApprove = async () => {
     if (approveResult || approveLoading) return;
     setApproveLoading(true);
@@ -514,7 +514,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
       workingOrders.forEach(o => { if (o.orderId && o.id) orderIdMap[o.orderId] = o.id; });
       console.log('[APPROVE] orderIdMap sample:', Object.entries(orderIdMap).slice(0, 3), 'total:', Object.keys(orderIdMap).length);
       console.log('[APPROVE] sample order fields:', workingOrders[0] ? { orderId: workingOrders[0].orderId, id: workingOrders[0].id, keys: Object.keys(workingOrders[0]).slice(0, 15) } : 'no orders');
-      const r = await axios.post(`${API_URL}/rapidshyp/bulk-approve`, { orderIds: uniqueIds, orderIdMap });
+      const r = await axios.post(`${API_URL}/shipping/bulk-approve`, { orderIds: uniqueIds, orderIdMap });
       // Merge new shipment_ids with any previously saved ones (persist across sessions)
       const savedMap = JSON.parse(localStorage.getItem('shipmentMap') || '{}');
       const mergedMap = { ...savedMap, ...(r.data.shipmentMap || {}) };
@@ -522,7 +522,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
       localStorage.setItem('shipmentMap', JSON.stringify(mergedMap));
       setApproveResult(r.data);
       if (r.data.approved > 0) {
-        setToast({ msg: `${r.data.approved} orders approved in RapidShyp` });
+        setToast({ msg: `${r.data.approved} orders approved` });
       }
     } catch (e) {
       setApproveResult({ success: false, error: e.response?.data?.error || e.message });
@@ -543,7 +543,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
       const savedMap = JSON.parse(localStorage.getItem('shipmentMap') || '{}');
       const sm = { ...savedMap, ...(approveResult?.shipmentMap || {}) };
       console.log('[SHIP] shipmentMap keys:', Object.keys(sm).length, 'sample:', Object.entries(sm).slice(0, 3));
-      const r = await axios.post(`${API_URL}/rapidshyp/bulk-assign`, { orderNames: uniqueIds, shipmentMap: sm });
+      const r = await axios.post(`${API_URL}/shipping/bulk-assign`, { orderNames: uniqueIds, shipmentMap: sm });
       setShipResults(r.data);
       setToast({ msg: `${r.data?.results?.filter(x=>x.success).length}/${uniqueIds.length} shipped` });
     } catch (e) { setToast({ msg: `Ship failed: ${e.response?.data?.error||e.message}`, err: true }); }
@@ -552,7 +552,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
 
   const estCost = uniqueIds.length * 85;
   const rechargeNeeded = walletBalance !== null ? Math.max(0, estCost - walletBalance + 500) : estCost;
-  const rechargeMsg = encodeURIComponent(`Hey, we need a wallet recharge for RapidShyp.\n\nToday's Order: ${uniqueIds.length} orders\nEstimated Shipping: Rs${estCost}\nCurrent Balance: Rs${walletBalance !== null ? walletBalance : 'N/A'}\nPlease recharge: Rs${rechargeNeeded}\n\nThanks`);
+  const rechargeMsg = encodeURIComponent(`Hey, we need a wallet recharge for Shiprocket.\n\nToday's Order: ${uniqueIds.length} orders\nEstimated Shipping: Rs${estCost}\nCurrent Balance: Rs${walletBalance !== null ? walletBalance : 'N/A'}\nPlease recharge: Rs${rechargeNeeded}\n\nThanks`);
 
   const renderShip = () => (
     <div className="space-y-3">
@@ -560,7 +560,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
       <div className="glass-card-sm p-3">
         {approveLoading ? (
           <div className="flex items-center gap-2 text-[11px] text-[rgba(245,245,245,0.5)]">
-            <RefreshCw size={11} className="animate-spin text-[#e3cfd8]" /> Approving orders in RapidShyp...
+            <RefreshCw size={11} className="animate-spin text-[#e3cfd8]" /> Checking orders in Shiprocket...
           </div>
         ) : approveResult ? (
           <div className="flex items-center gap-2 text-[11px]">
@@ -571,8 +571,8 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
               <span className="text-[rgba(245,245,245,0.5)]">
                 {approveResult.approved > 0 && <span className="text-emerald-400 font-bold">{approveResult.approved} approved</span>}
                 {approveResult.approved > 0 && approveResult.alreadyApproved > 0 && ' · '}
-                {approveResult.alreadyApproved > 0 && `${approveResult.alreadyApproved} already approved`}
-                {approveResult.notFound > 0 && ` · ${approveResult.notFound} not in RS`}
+                {approveResult.alreadyApproved > 0 && `${approveResult.alreadyApproved} ready in Shiprocket`}
+                {approveResult.notFound > 0 && ` · ${approveResult.notFound} not in Shiprocket yet${approveResult.missing?.length ? ` (${approveResult.missing.slice(0, 6).map(x => '#' + x).join(', ')})` : ''}`}
               </span></>
             )}
           </div>
@@ -635,7 +635,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
         if (orderAwbs.length > 0) {
           awbs.push(...orderAwbs);
         } else {
-          const r = await axios.post(`${API_URL}/rapidshyp/bulk-labels-by-orders`, { orderIds: uniqueIds });
+          const r = await axios.post(`${API_URL}/shipping/bulk-labels-by-orders`, { orderIds: uniqueIds });
           setLabelResult(r.data);
           const url = r.data?.label_pdf_url || r.data?.labelUrl;
           if (url) {
@@ -649,7 +649,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
       }
 
       if (!shipmentIds.length && !awbs.length) { setToast({ msg: 'No shipped orders for labels', err: true }); setLabelLoading(false); return; }
-      const r = await axios.post(`${API_URL}/rapidshyp/bulk-labels-dropbox`, { orderIds: shipmentIds, awbs, orders: workingOrders });
+      const r = await axios.post(`${API_URL}/shipping/bulk-labels-dropbox`, { orderIds: shipmentIds, awbs, orders: workingOrders });
       setLabelResult(r.data);
       const url = r.data?.label_pdf_url || r.data?.labelUrl;
       if (url) {

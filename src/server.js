@@ -8,7 +8,34 @@ require('dotenv').config();
 const { getUnfulfilledOrders, searchOrders, assignSkuToProduct, getOrder } = require('./shopify');
 const { processOrders } = require('./processor');
 // RTO prediction now powered by Shiprocket Sense API (shiprocket_sense.js)
-const rapidshyp = require('./rapidshyp');
+const shipping = require('./shipping'); // Shiprocket shipping (replaced RapidShyp)
+
+// Shopify order name -> { AWB, Shiprocket status, shipment id } from a Shiprocket order list
+function shippingMapFrom(rsRes) {
+    const rtoMap = {};
+    if (rsRes && rsRes.success && rsRes.data) {
+        rsRes.data.forEach(rsOrder => {
+            const sellerId = rsOrder.seller_order_id; // e.g. "#GRL16294"
+            const cleanId = rsOrder.channel_order_id; // e.g. "GRL16294"
+            if (sellerId || cleanId) {
+                const shippingEntry = {
+                    rsOrderId: rsOrder.shipment_id || rsOrder.order_id, // Shiprocket shipment id (labels use it)
+                    srOrderId: rsOrder.order_id,
+                    rsStatus: rsOrder.order_status || "",
+                    courier: rsOrder.courier_name || "",
+                    awb: rsOrder.awb_number || ""
+                };
+                if (sellerId) rtoMap[sellerId] = shippingEntry;
+                if (cleanId) {
+                    rtoMap[cleanId] = shippingEntry;
+                    rtoMap[`#${cleanId}`] = shippingEntry;
+                }
+            }
+        });
+        console.log(`[API] Shipping map: ${Object.keys(rtoMap).length} entries from Shiprocket.`);
+    }
+    return rtoMap;
+}
 const shiprocketSense = require('./shiprocket_sense');
 const riskValidator = require('./riskValidator'); // Fixed Import
 const { v4: uuidv4 } = require('uuid');
@@ -46,7 +73,7 @@ app.get('/api/status', (req, res) => {
         status: 'online',
         store: process.env.SHOPIFY_STORE_DOMAIN,
         connected: !!(process.env.SHOPIFY_CLIENT_ID && process.env.SHOPIFY_CLIENT_SECRET),
-        rapidshypJwt: !!(process.env.RAPIDSHYP_JWT),
+        shiprocket: shipping.isConfigured(),
         senseKey: !!(process.env.SHIPROCKET_SENSE_API_KEY),
         senseSecret: !!(process.env.SHIPROCKET_SENSE_API_SECRET),
         bingWebmaster: !!(process.env.BING_WEBMASTER_API_KEY),
@@ -130,36 +157,16 @@ async function handleOrders(req, res) {
 
         console.log(`[API] Fetching orders... Options:`, { daysLookback, startDate, endDate, statusMode });
 
-        // Fetch from Shopify and RapidShyp concurrently (RapidShyp is non-blocking)
+        // Fetch from Shopify and Shiprocket concurrently (Shiprocket is non-blocking)
         const [rawOrders, rsRes] = await Promise.all([
             getUnfulfilledOrders(daysLookback, startDate, endDate, statusMode),
-            rapidshyp.fetchOrdersWithRTO('ALL', 10).catch(e => {
-                console.warn('[API] RapidShyp fetch failed (non-blocking):', e.message);
+            shipping.fetchOrdersWithRTO('ALL', 10).catch(e => {
+                console.warn('[API] Shiprocket fetch failed (non-blocking):', e.message);
                 return { success: false, data: [] };
             }),
         ]);
 
-        // Build shipping data map from RapidShyp (AWB, status, IDs only)
-        const rtoMap = {};
-        if (rsRes.success && rsRes.data) {
-            rsRes.data.forEach(rsOrder => {
-                const sellerId = rsOrder.seller_order_id; // e.g., "#3419"
-                const cleanId = rsOrder.channel_order_id; // e.g., "3419"
-                if (sellerId || cleanId) {
-                    const shippingEntry = {
-                        rsOrderId: rsOrder.order_id,
-                        rsStatus: rsOrder.order_status || "",
-                        awb: rsOrder.awb_number || ""
-                    };
-                    if (sellerId) rtoMap[sellerId] = shippingEntry;
-                    if (cleanId) {
-                        rtoMap[cleanId] = shippingEntry;
-                        rtoMap[`#${cleanId}`] = shippingEntry;
-                    }
-                }
-            });
-            console.log(`[API] Built shipping map with ${Object.keys(rtoMap).length} entries from RapidShyp.`);
-        }
+        const rtoMap = shippingMapFrom(rsRes);
 
         // RTO risk: try quick cache lookup only (don't block order loading with Sense API calls)
         // Full Sense API calls happen via separate /api/rto-check endpoint
@@ -315,9 +322,8 @@ app.get('/api/orders/search', async (req, res) => {
         console.log(`[API] Searching ALL orders for: ${query}`);
         const rawOrders = await searchOrders(query);
 
-        // Fetch RTO info for these specific orders from RapidShyp & Shiprocket
-        // (For a highly optimized V3 search, we'll try to get their specific RTO from RapidShyp if possible)
-        // For now, we process them as safe to display in the UI quickly.
+        // AWB / status from Shiprocket (cached 2 min, non-blocking)
+        const searchShipMap = shippingMapFrom(await shipping.fetchOrdersWithRTO().catch(() => null));
         const gstRate = parseFloat(process.env.GST_RATE || 18);
         let senseRiskMap = {};
         try {
@@ -325,7 +331,7 @@ app.get('/api/orders/search', async (req, res) => {
         } catch (e) {
             console.warn('[API] Sense cache lookup failed in search (non-blocking):', e.message);
         }
-        const processedRows = processOrders(rawOrders, gstRate, {}, senseRiskMap);
+        const processedRows = processOrders(rawOrders, gstRate, searchShipMap, senseRiskMap);
 
         res.json({
             success: true,
@@ -600,7 +606,7 @@ app.post('/api/upload-portal', async (req, res) => {
     }
 });
 
-// 7. Cancel Order (Triple Sync: RapidShyp + Shiprocket + Shopify)
+// 7. Cancel Order (Shiprocket + Shopify)
 app.post('/api/orders/:id/cancel', async (req, res) => {
     try {
         const numericId = req.params.id; // e.g., 123456789 from Shopify
@@ -612,10 +618,10 @@ app.post('/api/orders/:id/cancel', async (req, res) => {
 
         console.log(`[API] Processing Cancellation for Order ${orderName} (${numericId})...`);
 
-        // Cancel in RapidShyp + Shopify in parallel
+        // Cancel in Shiprocket + Shopify in parallel
         const { cancelOrder: shopifyCancelOrder } = require('./shopify');
         const [rsResult, shopifyResult] = await Promise.allSettled([
-            rapidshyp.cancelOrder(orderName),
+            shipping.cancelOrder(orderName),
             shopifyCancelOrder(numericId)
         ]);
 
@@ -629,7 +635,7 @@ app.post('/api/orders/:id/cancel', async (req, res) => {
         res.json({
             success: true,
             message: `Order ${orderName} cancelled successfully.`,
-            rapidshyp: rsRes,
+            shiprocket: rsRes,
         });
 
     } catch (e) {
@@ -672,8 +678,8 @@ app.get('/api/orders/verified', (req, res) => {
     }
 });
 
-// 7.5 Generate Label (RapidShyp)
-app.post('/api/rapidshyp/label', async (req, res) => {
+// 7.5 Generate Label (Shiprocket)
+app.post(['/api/shipping/label', '/api/rapidshyp/label'], async (req, res) => {
     try {
         const { orderIds, awbs, shopifyOrderId } = req.body;
 
@@ -682,7 +688,7 @@ app.post('/api/rapidshyp/label', async (req, res) => {
         // Priority 1: AWB tracking lookup (gives correct shipment_id format like S2603415750)
         if (awbs && Array.isArray(awbs) && awbs.length > 0) {
             console.log(`[API] Looking up shipment IDs from AWBs:`, awbs);
-            const lookups = await Promise.allSettled(awbs.filter(Boolean).map(awb => rapidshyp.findOrderIdByAWB(awb)));
+            const lookups = await Promise.allSettled(awbs.filter(Boolean).map(awb => shipping.findOrderIdByAWB(awb)));
             for (const r of lookups) {
                 if (r.status === 'fulfilled' && r.value) resolvedIds.push(r.value);
             }
@@ -697,7 +703,7 @@ app.post('/api/rapidshyp/label', async (req, res) => {
         if (resolvedIds.length === 0 && shopifyOrderId) {
             console.log(`[API] Looking up RS order for Shopify #${shopifyOrderId} via order map...`);
             try {
-                const orderMap = await rapidshyp.fetchAllOrders();
+                const orderMap = await shipping.fetchAllOrders();
                 const cleanId = shopifyOrderId.toString().replace('#', '');
                 const match = orderMap.get(cleanId);
                 if (match) {
@@ -714,7 +720,7 @@ app.post('/api/rapidshyp/label', async (req, res) => {
         if (resolvedIds.length === 0 && shopifyOrderId) {
             console.log(`[API] Trying track_order for Shopify #${shopifyOrderId}...`);
             try {
-                const infoResult = await rapidshyp.getOrderInfo(shopifyOrderId);
+                const infoResult = await shipping.getOrderInfo(shopifyOrderId);
                 if (infoResult.success && infoResult.data) {
                     const shipLines = infoResult.data.shipment_lines || [];
                     for (const s of shipLines) {
@@ -733,11 +739,11 @@ app.post('/api/rapidshyp/label', async (req, res) => {
         }
 
         if (resolvedIds.length === 0) {
-            return res.status(400).json({ success: false, error: 'Order not found in RapidShyp. Assign a courier first.' });
+            return res.status(400).json({ success: false, error: 'Order not found in Shiprocket. Assign a courier first.' });
         }
 
-        console.log(`[API] Generating labels for RapidShyp IDs:`, resolvedIds);
-        const result = await rapidshyp.generateLabel(resolvedIds);
+        console.log(`[API] Generating Shiprocket labels for shipments:`, resolvedIds);
+        const result = await shipping.generateLabel(resolvedIds);
 
         if (result.success) {
             res.json(result.data);
@@ -780,11 +786,11 @@ app.get('/api/proxy-pdf', async (req, res) => {
 });
 
 // ==========================================
-// RAPIDSHYP FULFILLMENT ENDPOINTS
+// SHIPPING (SHIPROCKET) FULFILLMENT ENDPOINTS
 // ==========================================
 
 // Bulk Approve Orders (before AWB assignment)
-app.post('/api/rapidshyp/bulk-approve', async (req, res) => {
+app.post(['/api/shipping/bulk-approve', '/api/rapidshyp/bulk-approve'], async (req, res) => {
     try {
         const { orderIds, orderIdMap } = req.body;
         if (!orderIds || !Array.isArray(orderIds) || orderIds.length === 0) {
@@ -798,7 +804,7 @@ app.post('/api/rapidshyp/bulk-approve', async (req, res) => {
         } else {
             console.log(`[API] WARNING: orderIdMap is empty/missing!`);
         }
-        const result = await rapidshyp.bulkApproveOrders(orderIds, orderIdMap || {});
+        const result = await shipping.bulkApproveOrders(orderIds, orderIdMap || {});
         res.json(result);
     } catch (e) {
         console.error('[API] Bulk Approve Error:', e);
@@ -806,47 +812,8 @@ app.post('/api/rapidshyp/bulk-approve', async (req, res) => {
     }
 });
 
-// Debug: dump raw session API record fields for an order
-app.get('/api/rapidshyp/debug-order/:orderId', async (req, res) => {
-    try {
-        const cleanId = req.params.orderId.replace('#', '');
-        const sessionHeaders = rapidshyp.getSessionHeaders();
-        if (!sessionHeaders) return res.status(400).json({ error: 'No JWT configured' });
-
-        const axios = require('axios');
-        const apiRes = await axios.post('https://api.rapidshyp.com/session/orders/get_orders', {
-            page: 1, limit: 200
-        }, { headers: sessionHeaders, timeout: 15000 });
-
-        const records = apiRes.data?.records || [];
-        const match = records.find(r => r.seller_order_id === `#${cleanId}` || r.seller_order_id === cleanId);
-
-        if (!match) return res.json({ found: false, totalRecords: records.length, searchedFor: cleanId });
-
-        res.json({
-            found: true,
-            allKeys: Object.keys(match).sort(),
-            relevantFields: {
-                order_id: match.order_id,
-                seller_order_id: match.seller_order_id,
-                market_place_order_id: match.market_place_order_id,
-                order_status: match.order_status,
-                awb_number: match.awb_number,
-                shipment_id: match.shipment_id,
-                shipments: match.shipments,
-                shipment: match.shipment,
-            },
-            // Dump any field containing 'ship' in the key name
-            shipFields: Object.fromEntries(Object.entries(match).filter(([k]) => k.toLowerCase().includes('ship'))),
-            rawRecord: match
-        });
-    } catch (e) {
-        res.status(500).json({ error: e.message, status: e.response?.status });
-    }
-});
-
 // Bulk Assign AWB
-app.post('/api/rapidshyp/bulk-assign', async (req, res) => {
+app.post(['/api/shipping/bulk-assign', '/api/rapidshyp/bulk-assign'], async (req, res) => {
     try {
         const { orderNames, shipmentMap } = req.body;
         if (!orderNames || !Array.isArray(orderNames) || orderNames.length === 0) {
@@ -854,13 +821,13 @@ app.post('/api/rapidshyp/bulk-assign', async (req, res) => {
         }
 
         console.log(`[API] Bulk assigning AWB for ${orderNames.length} orders, ${Object.keys(shipmentMap || {}).length} shipment IDs from frontend...`);
-        const result = await rapidshyp.bulkAssignAWB(orderNames, shipmentMap || {});
+        const result = await shipping.bulkAssignAWB(orderNames, shipmentMap || {});
 
         // Auto-schedule pickup for all successfully assigned orders
         const assigned = (result.results || []).filter(r => r.success && r.awb && r.shipmentId);
         if (assigned.length > 0) {
             console.log(`[API] Auto-scheduling pickup for ${assigned.length} assigned orders...`);
-            const pickupResult = await rapidshyp.bulkSchedulePickup(
+            const pickupResult = await shipping.bulkSchedulePickup(
                 assigned.map(r => ({ shipmentId: r.shipmentId, awb: r.awb }))
             );
             result.pickup = pickupResult;
@@ -873,47 +840,24 @@ app.post('/api/rapidshyp/bulk-assign', async (req, res) => {
     }
 });
 
-// Debug: inspect raw RapidShyp record for an order (temporary)
-app.get('/api/rapidshyp/debug-order/:id', async (req, res) => {
+// Debug: what Shiprocket has for one Shopify order
+app.get(['/api/shipping/debug-order/:id', '/api/rapidshyp/debug-order/:id'], async (req, res) => {
     try {
-        const orderMap = await rapidshyp.fetchAllOrders();
-        const cleanId = req.params.id.replace('#', '');
-        const match = orderMap.get(cleanId);
-
-        // Also try track_order to get shipment_id
-        let trackResult = null;
-        try {
-            trackResult = await rapidshyp.getOrderInfo(cleanId);
-        } catch (e) { trackResult = { error: e.message }; }
-
-        if (!match) return res.json({ found: false, mapSize: orderMap.size, triedKey: cleanId, trackResult });
-        res.json({
-            found: true,
-            mapSize: orderMap.size,
-            fields: Object.keys(match),
-            order_id: match.order_id,
-            shipment_id: match.shipment_id,
-            seller_order_id: match.seller_order_id,
-            order_status: match.order_status,
-            awb_number: match.awb_number,
-            store_name: match.store_name,
-            id: match.id,
-            contact_name: match.contact_name,
-            trackResult,
-        });
+        const info = await shipping.getOrderInfo(req.params.id);
+        res.json({ found: !!info.success, ...(info.data || {}) });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
 // Schedule Pickup (after AWB assignment)
-app.post('/api/rapidshyp/schedule-pickup', async (req, res) => {
+app.post(['/api/shipping/schedule-pickup', '/api/rapidshyp/schedule-pickup'], async (req, res) => {
     try {
         const { assignments } = req.body; // [{ shipmentId, awb }]
         if (!assignments || !Array.isArray(assignments) || assignments.length === 0) {
             return res.status(400).json({ error: 'Missing or invalid assignments array' });
         }
-        const result = await rapidshyp.bulkSchedulePickup(assignments);
+        const result = await shipping.bulkSchedulePickup(assignments);
         res.json(result);
     } catch (e) {
         console.error('[API] Schedule Pickup Error:', e);
@@ -922,9 +866,9 @@ app.post('/api/rapidshyp/schedule-pickup', async (req, res) => {
 });
 
 // Get Wallet Balance
-app.get('/api/rapidshyp/wallet', async (req, res) => {
+app.get(['/api/shipping/wallet', '/api/rapidshyp/wallet'], async (req, res) => {
     try {
-        const result = await rapidshyp.getWalletBalance();
+        const result = await shipping.getWalletBalance();
         res.json(result);
     } catch (e) {
         console.error('[API] Wallet Error:', e);
@@ -933,7 +877,7 @@ app.get('/api/rapidshyp/wallet', async (req, res) => {
 });
 
 // Bulk Generate Labels + Upload to Dropbox
-app.post('/api/rapidshyp/bulk-labels-dropbox', async (req, res) => {
+app.post(['/api/shipping/bulk-labels-dropbox', '/api/rapidshyp/bulk-labels-dropbox'], async (req, res) => {
     try {
         const { orderIds, awbs, orders } = req.body;
 
@@ -943,7 +887,7 @@ app.post('/api/rapidshyp/bulk-labels-dropbox', async (req, res) => {
         // Fallback: if no shipment IDs, resolve from AWBs via track_order
         if (shipmentIds.length === 0 && awbs && Array.isArray(awbs) && awbs.length > 0) {
             console.log(`[API] No shipment IDs provided, resolving ${awbs.length} AWBs...`);
-            const lookups = await Promise.allSettled(awbs.filter(Boolean).map(awb => rapidshyp.findOrderIdByAWB(awb)));
+            const lookups = await Promise.allSettled(awbs.filter(Boolean).map(awb => shipping.findOrderIdByAWB(awb)));
             for (const r of lookups) {
                 if (r.status === 'fulfilled' && r.value) shipmentIds.push(r.value);
             }
@@ -955,7 +899,7 @@ app.post('/api/rapidshyp/bulk-labels-dropbox', async (req, res) => {
         console.log(`[API] Generating labels for ${shipmentIds.length} shipments + Dropbox upload...`);
 
         // Generate labels
-        const labelResult = await rapidshyp.bulkGenerateLabels(shipmentIds);
+        const labelResult = await shipping.bulkGenerateLabels(shipmentIds);
         if (!labelResult.success) {
             return res.status(500).json({ success: false, error: labelResult.message || 'Label generation failed' });
         }
@@ -987,7 +931,7 @@ app.post('/api/rapidshyp/bulk-labels-dropbox', async (req, res) => {
 });
 
 // Bulk Generate Labels by Shopify Order IDs (from CSV)
-app.post('/api/rapidshyp/bulk-labels-by-orders', async (req, res) => {
+app.post(['/api/shipping/bulk-labels-by-orders', '/api/rapidshyp/bulk-labels-by-orders'], async (req, res) => {
     try {
         const { orderIds } = req.body;
         if (!orderIds || !Array.isArray(orderIds) || orderIds.length === 0) {
@@ -1001,7 +945,7 @@ app.post('/api/rapidshyp/bulk-labels-by-orders', async (req, res) => {
         const BATCH = 10;
         for (let i = 0; i < orderIds.length; i += BATCH) {
             const batch = orderIds.slice(i, i + BATCH);
-            const results = await Promise.allSettled(batch.map(id => rapidshyp.getOrderInfo(id)));
+            const results = await Promise.allSettled(batch.map(id => shipping.getOrderInfo(id)));
             for (const r of results) {
                 if (r.status === 'fulfilled' && r.value?.success && r.value.data?.shipment_id) {
                     shipmentIds.push(r.value.data.shipment_id);
@@ -1010,11 +954,11 @@ app.post('/api/rapidshyp/bulk-labels-by-orders', async (req, res) => {
         }
 
         if (shipmentIds.length === 0) {
-            return res.status(400).json({ error: 'No matching shipments found in RapidShyp for these orders' });
+            return res.status(400).json({ error: 'No matching shipments found in Shiprocket for these orders' });
         }
 
         console.log(`[API] Resolved ${shipmentIds.length}/${orderIds.length} orders to shipment IDs`);
-        const labelResult = await rapidshyp.bulkGenerateLabels(shipmentIds);
+        const labelResult = await shipping.bulkGenerateLabels(shipmentIds);
 
         if (!labelResult.success) {
             return res.status(500).json({ success: false, error: labelResult.message || 'Label generation failed' });

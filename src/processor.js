@@ -81,15 +81,19 @@ const processOrders = (orders, gstRate = 18, rtoMap = {}, senseRiskMap = {}) => 
         const customerAdminId = rawCustomerId.split('/').pop();
         const customerProfileUrl = customerAdminId ? `https://${process.env.SHOPIFY_STORE_DOMAIN}/admin/customers/${customerAdminId}` : '';
 
-        // Extract shipping metadata from RapidShyp map (AWB, status, IDs)
+        // Shipping metadata from the Shiprocket map (AWB, status, shipment id)
         let rsOrderId = null;
         let rsStatus = "";
+        let srOrderId = null;
+        let courier = "";
         let awb = "";
 
         const srMatch = rtoMap[order.name] || rtoMap[displayOrderId] || rtoMap[parseInt(displayOrderId, 10)];
         if (srMatch) {
             if (srMatch.rsOrderId) rsOrderId = srMatch.rsOrderId;
             if (srMatch.rsStatus) rsStatus = srMatch.rsStatus;
+            if (srMatch.srOrderId) srOrderId = srMatch.srOrderId;
+            if (srMatch.courier) courier = srMatch.courier;
             if (srMatch.awb) awb = srMatch.awb;
         }
 
@@ -272,6 +276,8 @@ const processOrders = (orders, gstRate = 18, rtoMap = {}, senseRiskMap = {}) => 
                     shippingDetails,
                     rsOrderId,
                     rsStatus,
+                    srOrderId,
+                    courier,
                     awb,
                     hasCopiedNumberDifferentName,
                     orderId: displayOrderId, // Display ID (1001)

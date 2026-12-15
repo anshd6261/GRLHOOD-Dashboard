@@ -107,7 +107,7 @@ export default function ShipOrdersModal({ orders, onClose, onSuccess }) {
 
       // Step 3: Assign Courier
       setCurrentStep(3);
-      const assignRes = await axios.post(`${API_URL}/rapidshyp/bulk-assign`, { orderNames: uniqueOrderIds });
+      const assignRes = await axios.post(`${API_URL}/shipping/bulk-assign`, { orderNames: uniqueOrderIds });
       if (!assignRes.data.success) throw new Error(assignRes.data.error || 'Courier assignment failed');
       markComplete(3);
 
@@ -116,7 +116,7 @@ export default function ShipOrdersModal({ orders, onClose, onSuccess }) {
       const assignedResults = assignRes.data?.results?.filter(r => r.success) || [];
       const shipmentIds = assignedResults.map(r => r.shipmentId).filter(Boolean);
       const awbs = assignedResults.map(r => r.awb).filter(Boolean);
-      const labelRes = await axios.post(`${API_URL}/rapidshyp/bulk-labels-dropbox`, { orderIds: shipmentIds, awbs, orders });
+      const labelRes = await axios.post(`${API_URL}/shipping/bulk-labels-dropbox`, { orderIds: shipmentIds, awbs, orders });
       if (!labelRes.data.success) throw new Error(labelRes.data.error || 'Label generation failed');
       markComplete(4);
 

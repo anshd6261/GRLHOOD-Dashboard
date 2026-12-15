@@ -160,19 +160,19 @@ async function runTests() {
         };
     });
 
-    // ─── 3. RAPIDSHYP ENDPOINTS ────────────────────
-    console.log('\n--- RapidShyp Endpoints ---');
+    // ─── 3. SHIPPING (SHIPROCKET) ENDPOINTS ────────────────────
+    console.log('\n--- Shipping (Shiprocket) Endpoints ---');
 
-    await test('GET /api/rapidshyp/wallet returns balance (no 500)', async () => {
-        const r = await fetch(`${BASE}/api/rapidshyp/wallet`);
+    await test('GET /api/shipping/wallet returns balance (no 500)', async () => {
+        const r = await fetch(`${BASE}/api/shipping/wallet`);
         return {
             pass: r.status === 200 && r.data !== null && r.data?.balance !== undefined,
             detail: `status=${r.status}, balance=${r.data?.balance}, success=${r.data?.success}, msg=${r.data?.message || ''}`
         };
     });
 
-    await test('POST /api/rapidshyp/label with no data returns 400 (not 500)', async () => {
-        const r = await fetch(`${BASE}/api/rapidshyp/label`, {
+    await test('POST /api/shipping/label with no data returns 400 (not 500)', async () => {
+        const r = await fetch(`${BASE}/api/shipping/label`, {
             method: 'POST',
             body: { orderIds: [], awbs: [] }
         });
@@ -183,7 +183,7 @@ async function runTests() {
     });
 
     // Test label with a known AWB (if any orders have one)
-    await test('POST /api/rapidshyp/label with real AWB resolves shipment', async () => {
+    await test('POST /api/shipping/label with real AWB resolves shipment', async () => {
         // First get an order with AWB
         const ordersRes = await fetch(`${BASE}/api/orders?days=14`);
         if (ordersRes.status !== 200) return { pass: false, detail: 'Could not fetch orders' };
@@ -191,7 +191,7 @@ async function runTests() {
         const orderWithAwb = ordersRes.data?.orders?.find(o => o.awb);
         if (!orderWithAwb) return { pass: true, detail: 'SKIP — no orders with AWB found (expected if no shipped orders)' };
 
-        const r = await fetch(`${BASE}/api/rapidshyp/label`, {
+        const r = await fetch(`${BASE}/api/shipping/label`, {
             method: 'POST',
             body: { awbs: [orderWithAwb.awb] }
         });
@@ -202,8 +202,8 @@ async function runTests() {
         };
     });
 
-    await test('POST /api/rapidshyp/bulk-assign with empty array returns 400', async () => {
-        const r = await fetch(`${BASE}/api/rapidshyp/bulk-assign`, {
+    await test('POST /api/shipping/bulk-assign with empty array returns 400', async () => {
+        const r = await fetch(`${BASE}/api/shipping/bulk-assign`, {
             method: 'POST',
             body: { orderNames: [] }
         });

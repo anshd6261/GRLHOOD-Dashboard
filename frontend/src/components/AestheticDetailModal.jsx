@@ -101,7 +101,7 @@ export default function AestheticDetailModal({ order, onClose, isSupplier }) {
         ...(order.rsOrderId ? { orderIds: [order.rsOrderId] } : {}),
         shopifyOrderId: order.orderId,
       };
-      const res = await axios.post(`${API_URL}/rapidshyp/label`, payload);
+      const res = await axios.post(`${API_URL}/shipping/label`, payload);
       const url = res.data?.label_pdf_url || res.data?.label_url || res.data?.labelUrl || res.data?.pdf_url;
       if (url) {
         const fileName = `${order.customerName || 'Label'} - ${order.orderId || 'download'}.pdf`;
@@ -242,7 +242,7 @@ export default function AestheticDetailModal({ order, onClose, isSupplier }) {
                   </a>
                   {order.awb && (
                     <a
-                      href={order.awb.startsWith('http') ? order.awb : `https://seller.rapidshyp.com/orders/forward-orders`}
+                      href={order.awb.startsWith('http') ? order.awb : `https://shiprocket.co/tracking/${order.awb}`}
                       target="_blank"
                       className="p-1.5 rounded-lg bg-[rgba(227,207,216,0.06)] border border-[rgba(227,207,216,0.12)] text-[#e3cfd8] hover:bg-[rgba(227,207,216,0.15)] transition-colors"
                       title="Download Label"
@@ -392,8 +392,8 @@ export default function AestheticDetailModal({ order, onClose, isSupplier }) {
             </a>
           )}
           {(order.rsOrderId || order.awb) && (
-            <a href={`https://app.rapidshyp.com/orders/all?search=%23${order.orderId}`} target="_blank" className="glass-pill text-[10px] hover:bg-[rgba(245,245,245,0.08)] transition-colors inline-flex items-center gap-1.5">
-              <ExternalLink size={10} /> RapidShyp
+            <a href={order.srOrderId ? `https://app.shiprocket.in/seller/orders/details/${order.srOrderId}` : 'https://app.shiprocket.in/seller/orders/new'} target="_blank" className="glass-pill text-[10px] hover:bg-[rgba(245,245,245,0.08)] transition-colors inline-flex items-center gap-1.5">
+              <ExternalLink size={10} /> Shiprocket
             </a>
           )}
           {order.customerProfileUrl && (
