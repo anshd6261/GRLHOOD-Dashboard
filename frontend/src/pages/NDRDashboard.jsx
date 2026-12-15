@@ -767,7 +767,7 @@ function Overview({ allOrders, onJump }) {
         </motion.section>
       )}
 
-      {/* ═ Remittance (COD payouts from iThink) ═ */}
+      {/* ═ Remittance (COD payouts from Shiprocket) ═ */}
       <motion.section custom={4} variants={fadeUp} initial="hidden" animate="visible" exit="exit" className="tcard p-6 sm:p-7">
         <div className="flex items-center gap-2 mb-5">
           <IndianRupee size={14} style={{ color: 'var(--accent-deep)' }} />

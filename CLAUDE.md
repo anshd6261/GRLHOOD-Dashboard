@@ -1,14 +1,14 @@
 # CLAUDE.md - GRLHOOD Dashboard
 
 ## What is this?
-Full-stack Shopify fulfillment automation platform. Orders flow from Shopify → processed with RTO risk scoring → CSV generated → uploaded to NBE portal + Dropbox → shipped via RapidShyp → labels generated.
+Full-stack Shopify fulfillment automation platform. Orders flow from Shopify → processed with RTO risk scoring → CSV generated → uploaded to NBE portal + Dropbox → shipped via Shiprocket → labels generated.
 
 Live: grlhood-dashboard.vercel.app
 
 ## Architecture
 - **Frontend**: React 19 + Vite + Tailwind CSS 4 → deployed on **Vercel** (static CDN)
 - **Backend**: Node.js + Express 5 → deployed on **Railway** (static IP for API whitelisting)
-- **Key integrations**: Shopify (orders), RapidShyp (shipping), Shiprocket Sense (RTO prediction), NBE/NextBigE (supplier portal), Dropbox (backup), Gmail (notifications)
+- **Key integrations**: Shopify (orders), Shiprocket (shipping, NDR, COD remittance), Shiprocket Sense (RTO prediction), NBE/NextBigE (supplier portal), Dropbox (backup), Gmail (notifications)
 
 ## Project Structure
 ```
@@ -16,7 +16,8 @@ src/                    # Backend
   server.js             # Express API (30+ endpoints)
   shopify.js            # Shopify GraphQL Admin API
   processor.js          # Raw Shopify order → fulfillment row transformation
-  rapidshyp.js          # RapidShyp: approve, assign AWB, labels, track, cancel, schedule pickup
+  shipping.js           # Shiprocket: order map, AWB + pickup, labels, tracking, cancel, wallet, couriers, NDR actions, remittance
+  ndr.js                # NDR board (Shiprocket orders + tracking + Shopify contacts), notes/proofs/actions state in Dropbox
   shiprocket_sense.js   # Shiprocket Sense RTO prediction (cache + API)
   dropbox.js            # Dropbox OAuth2 upload (CSVs + labels)
   csv_generator.js      # Supplier CSV + Financial CSV generation
@@ -41,7 +42,7 @@ frontend/src/
 3. **Devices** - Flag missing device/model info
 4. **CSV** - Interactive CSV preview & editing
 5. **Download** - Generate supplier + financial CSVs, upload to Dropbox + NBE portal
-6. **Ship** - Auto-approve in RapidShyp → Assign AWB → Schedule pickup
+6. **Ship** - Check orders are in Shiprocket (no approve step) → Assign AWB → Book pickup
 7. **Labels** - Generate shipping label PDFs
 8. **Done** - Summary
 
@@ -51,8 +52,8 @@ frontend/src/
 - The **Download step** (step 4) exports `workingOrders` as the approved CSV.
 - The **Ship step** (step 5) uses `uniqueIds` derived from `workingOrders` — i.e., the order IDs come from the **approved CSV**, not directly from Shopify.
 - `uniqueIds = [...new Set(workingOrders.map(o => o.orderId))]` — only orders that survived CSV review.
-- RapidShyp stores them as `seller_order_id` (e.g., `#4060`).
-- The `resolveOrder()` function in `rapidshyp.js` tries 3 methods to match: session API map, `GET /shipment_details`, `POST /track_order`.
+- Shiprocket gets them from its Shopify channel as `channel_order_id` = the Shopify order name without `#` (e.g. `GRL16294`).
+- `findOrder()` in `shipping.js` matches from the cached order map (newest 3,000, 2 min), then Shiprocket's order search.
 
 ### RTO Cache
 - Shiprocket Sense results are cached in-memory + `/tmp/rto_cache.json` (Vercel warm instance).
@@ -61,10 +62,15 @@ frontend/src/
 
 ## External APIs
 
-### RapidShyp (Shipping)
-- Base: `https://api.rapidshyp.com/rapidshyp/apis/v1`
-- Auth: `rapidshyp-token` header (API key) for public endpoints; `Authorization: Bearer JWT` for session endpoints
-- Key endpoints: `/approve_orders`, `/assign_awb`, `/schedule_pickup`, `/generate_label`, `/track_order`, `/shipment_details`, `/cancel_order`
+### Shiprocket (Shipping) — replaced iThink Logistics (Dec 2026), which replaced RapidShyp
+- Base `https://apiv2.shiprocket.in/v1/external`, docs https://apidocs.shiprocket.in/. Auth: `POST /auth/login` with `SHIPROCKET_EMAIL` / `SHIPROCKET_PASSWORD` (API user) → Bearer token (~10 days), cached, re-login on 401.
+- Orders arrive through the Shopify channel (no create, no approve). Ship = `POST /courier/assign/awb {shipment_id[, courier_id]}` then `POST /courier/generate/pickup {shipment_id:[]}`. Courier = Shiprocket's pick (courier priority rules) unless the courier picker names one (`logistics`), or `SHIPROCKET_COURIER_ID`.
+- Labels `POST /courier/generate/label {shipment_id:[]}` (one PDF per 100) → Dropbox. Cancel `POST /orders/cancel {ids}` (by AWB, else by order name). Tracking `POST /courier/track/awbs {awbs}` mapped to the old iThink shape (`current_status`, `scan_details`, `last_scan_details`, `ofd_count`). Wallet `GET /account/details/wallet-balance`. Couriers/pincodes `GET /courier/serviceability/`. Warehouses `GET /settings/company/pickup`.
+- NDR actions `POST /ndr/{awb}/action {action: re-attempt|return, comments, deferred_date, phone, address1}`. COD remittance `GET /account/details/remittance?from=2026-Nov-01&to=...` (dates must be `Y-M-d` with a month name).
+- The order list masks customer phones, so the NDR board takes phone/email/address from Shopify (`getOrdersByDateRange`). Dates are normalised to `YYYY-MM-DD HH:MM:SS` (IST) for `boardDates.js`.
+- Routes keep their old `/api/rapidshyp/*` paths (frontend unchanged) and also answer on `/api/shipping/*`. Order rows: `rsOrderId` = shipment id, `srOrderId` = Shiprocket order id, `rsStatus`, `courier`, `awb`.
+- Shopify orders arrive with 0x0x0 package dimensions; set a default package size in Shiprocket so couriers price correctly. `src/ithink.js` is kept (unused) for shipments iThink still carries.
+- axios < 1.16.1 cannot tunnel through the cloud-session proxy (405); production has no proxy. Local tests preload an https-proxy-agent.
 
 ### Shiprocket Sense (RTO Prediction)
 - Endpoint: `POST https://sense.shiprocket.in/v3/rto/predict`
@@ -87,8 +93,8 @@ frontend/src/
 # Shopify
 SHOPIFY_STORE_DOMAIN, SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET
 
-# RapidShyp
-RAPIDSHYP_JWT, RAPIDSHYP_API_KEY
+# Shiprocket
+SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD, SHIPROCKET_COURIER_ID / SHIPROCKET_PICKUP_PINCODE (optional)
 
 # Shiprocket Sense
 SHIPROCKET_SENSE_API_KEY, SHIPROCKET_SENSE_API_SECRET
@@ -115,5 +121,5 @@ npm start            # Production
 ```
 
 ## Deployment
-- **Railway** (backend): auto-deploys from GitHub, static outgoing IP for RapidShyp whitelist
+- **Railway** (backend): auto-deploys from GitHub, static outgoing IP (was for the RapidShyp whitelist)
 - **Vercel** (frontend): auto-deploys from GitHub, set `VITE_API_URL` to Railway URL

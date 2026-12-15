@@ -745,7 +745,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
 
   useEffect(() => { if ((step === 4 || step === 5) && !approveResult && !approveLoading) handleApprove(); }, [step]);
 
-  // ═══ SHIP: Create each order on iThink (creation assigns the AWB immediately) ═══
+  // ═══ SHIP: Shiprocket assigns the AWB and books the pickup for each order ═══
   const buildShipPayload = (id) => {
     const g = groupedById[id] || {};
     return {
@@ -768,7 +768,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
     let awbMap = {}; // orderId -> awb
     try { awbMap = JSON.parse(localStorage.getItem('awbMap') || '{}'); } catch {}
 
-    // All CSV orders are sent in batches of 10 — iThink's max shipments per
+    // All CSV orders are sent in batches of 10 (the server works 4 at a time
     // order/add.json call — so 100 orders = 10 API calls, not 100.
     const BATCH = 10;
     setShipProgress({ done: 0, total: uniqueIds.length, status: 'Creating shipments...' });
@@ -804,7 +804,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
 
   // Re-ship a single failed order. With `courier` set, forces that courier
   // (pincode unserviceable → pick Xpressbees/DTDC/etc.); without it, retries
-  // via iThink's auto recommendation.
+  // via Shiprocket's courier recommendation.
   const handleRetryShip = async (orderId, courier) => {
     setRetryingId(orderId);
     try {
@@ -864,7 +864,7 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
 
   const estCost = uniqueIds.length * 85;
   const rechargeNeeded = walletBalance !== null ? Math.max(0, estCost - walletBalance + 500) : estCost;
-  const rechargeMsg = encodeURIComponent(`Hey, we need a wallet recharge for iThink Logistics.\n\nToday's Order: ${uniqueIds.length} orders\nEstimated Shipping: Rs${estCost}\nCurrent Balance: Rs${walletBalance !== null ? walletBalance : 'N/A'}\nPlease recharge: Rs${rechargeNeeded}\n\nThanks`);
+  const rechargeMsg = encodeURIComponent(`Hey, we need a wallet recharge for Shiprocket.\n\nToday's Order: ${uniqueIds.length} orders\nEstimated Shipping: Rs${estCost}\nCurrent Balance: Rs${walletBalance !== null ? walletBalance : 'N/A'}\nPlease recharge: Rs${rechargeNeeded}\n\nThanks`);
 
   // ═══ Progress Bar Component ═══
   const ProgressBar = ({ progress, color = '#e3cfd8' }) => {
@@ -937,21 +937,21 @@ export default function FulfillOrdersWizard({ orders, onClose, onOrdersUpdate, i
         </div>
         <div className="flex justify-between items-center">
           <span className="text-xs text-[rgba(245,245,245,0.4)] flex items-center gap-2">
-            iThink Wallet <button onClick={fetchWallet} disabled={walletLoading} className="glass-btn p-1 rounded-md"><RefreshCw size={9} className={walletLoading?'animate-spin':''} /></button>
+            Shiprocket Wallet <button onClick={fetchWallet} disabled={walletLoading} className="glass-btn p-1 rounded-md"><RefreshCw size={9} className={walletLoading?'animate-spin':''} /></button>
           </span>
           {walletBalance !== null ? (
             <span className={`text-base font-black ${walletBalance < 0 ? 'text-[#ff1493]' : 'text-white'}`}>Rs{walletBalance}</span>
           ) : walletLoading ? (
             <span className="text-base font-black text-white">...</span>
           ) : (
-            <a href={walletInfo?.dashboardUrl || 'https://my.ithinklogistics.com/'} target="_blank" rel="noopener noreferrer"
+            <a href={walletInfo?.dashboardUrl || 'https://app.shiprocket.in/'} target="_blank" rel="noopener noreferrer"
               className="text-[11px] font-bold text-[#e3cfd8] underline underline-offset-2 hover:brightness-125">
-              Check on iThink Dashboard ↗
+              Check in Shiprocket ↗
             </a>
           )}
         </div>
         {walletBalance === null && !walletLoading && (
-          <p className="text-[9px] text-[rgba(245,245,245,0.25)] -mt-2">{walletInfo?.message || 'iThink API does not expose wallet balance'}</p>
+          <p className="text-[9px] text-[rgba(245,245,245,0.25)] -mt-2">{walletInfo?.message || 'Shiprocket wallet unavailable'}</p>
         )}
         {walletBalance !== null && walletBalance < estCost && (
           <a href={`https://wa.me/?text=${rechargeMsg}`} target="_blank" rel="noopener noreferrer"

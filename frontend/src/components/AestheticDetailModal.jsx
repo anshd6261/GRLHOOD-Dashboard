@@ -95,7 +95,7 @@ export default function AestheticDetailModal({ order, onClose, isSupplier }) {
     setLabelLoading(true);
     setLabelError(null);
     try {
-      // iThink prints labels by AWB (waybill).
+      // Labels are printed by AWB (Shiprocket).
       const res = await axios.post(`${API_URL}/rapidshyp/label`, { awbs: [order.awb] });
       const url = res.data?.label_pdf_url || res.data?.label_url || res.data?.labelUrl || res.data?.pdf_url;
       if (url) {
@@ -237,7 +237,7 @@ export default function AestheticDetailModal({ order, onClose, isSupplier }) {
                   </a>
                   {order.awb && (
                     <a
-                      href={order.awb.startsWith('http') ? order.awb : `https://my.ithinklogistics.com/shipments`}
+                      href={order.awb.startsWith('http') ? order.awb : `https://shiprocket.co/tracking/${order.awb}`}
                       target="_blank"
                       className="p-1.5 rounded-lg bg-[rgba(227,207,216,0.06)] border border-[rgba(227,207,216,0.12)] text-[#e3cfd8] hover:bg-[rgba(227,207,216,0.15)] transition-colors"
                       title="Download Label"
@@ -387,8 +387,8 @@ export default function AestheticDetailModal({ order, onClose, isSupplier }) {
             </a>
           )}
           {(order.rsOrderId || order.awb) && (
-            <a href={`https://my.ithinklogistics.com/shipments`} target="_blank" className="glass-pill text-[10px] hover:bg-[rgba(245,245,245,0.08)] transition-colors inline-flex items-center gap-1.5">
-              <ExternalLink size={10} /> iThink
+            <a href={order.srOrderId ? `https://app.shiprocket.in/seller/orders/details/${order.srOrderId}` : (order.awb ? `https://shiprocket.co/tracking/${order.awb}` : 'https://app.shiprocket.in/seller/orders/new')} target="_blank" className="glass-pill text-[10px] hover:bg-[rgba(245,245,245,0.08)] transition-colors inline-flex items-center gap-1.5">
+              <ExternalLink size={10} /> Shiprocket
             </a>
           )}
           {order.customerProfileUrl && (

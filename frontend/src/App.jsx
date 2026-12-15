@@ -61,6 +61,10 @@ function StickyLogoHeader({ onLogout, theme, onToggleTheme }) {
 }
 import { useAuth } from './AuthContext';
 
+
+// Shiprocket order page for a dashboard row (falls back to the orders list)
+const srLink = (o) => o && o.srOrderId ? `https://app.shiprocket.in/seller/orders/details/${o.srOrderId}` : 'https://app.shiprocket.in/seller/orders/new';
+
 const API_BASE = import.meta.env.VITE_API_URL || '';
 const API_URL = API_BASE ? `${API_BASE}/api` : '/api';
 
@@ -129,7 +133,7 @@ function SettingsTab({ historyData, onHistorySelect }) {
 
   const connectedAPIs = [
     { name: 'Shopify Admin', status: 'connected', desc: 'Order sync & management' },
-    { name: 'iThink Logistics', status: 'connected', desc: 'Shipping & AWB assignment' },
+    { name: 'Shiprocket', status: 'connected', desc: 'Shipping, AWB, pickups, NDR & COD remittance' },
     { name: 'Dropbox', status: 'connected', desc: 'CSV backup storage' },
   ];
 
@@ -533,7 +537,7 @@ function App() {
     
     // Set cancelling state to show aesthetic loading/confirming screen
     setCancellingOrder(row);
-    if (!confirm(`Are you absolutely sure you want to cancel and DELETE order ${row.orderId} from Shopify and iThink Logistics?`)) {
+    if (!confirm(`Are you absolutely sure you want to cancel and DELETE order ${row.orderId} from Shopify and Shiprocket?`)) {
       setCancellingOrder(null);
       return;
     }
@@ -801,11 +805,11 @@ function App() {
                                 </a>
                               )}
                                 <a
-                                  href={`https://my.ithinklogistics.com/shipments`}
+                                  href={srLink(searchedOrderOptions)}
                                   target="_blank"
                                   className="w-full text-left px-3 py-2 text-xs font-bold text-white hover:bg-[rgba(227,207,216,0.08)] rounded-xl transition-colors block"
                                 >
-                                  3. Open in iThink
+                                  3. Open in Shiprocket
                                 </a>
                            </motion.div>
                         )}
@@ -1160,10 +1164,10 @@ function App() {
                                           <ExternalLink size={13} />
                                         </a>
                                         <a
-                                          href={`https://my.ithinklogistics.com/shipments`}
+                                          href={srLink(group.items && group.items[0])}
                                           target="_blank"
                                           className="glass-icon-btn-sm"
-                                          title="Open in iThink"
+                                          title="Open in Shiprocket"
                                         >
                                           <ExternalLink size={13} />
                                         </a>
@@ -1301,7 +1305,7 @@ function App() {
              <h2 className="text-2xl font-black text-white tracking-widest uppercase mb-4">Cancelling Order {cancellingOrder.orderId}</h2>
              <div className="flex items-center gap-3">
                 <RefreshCw size={18} className="animate-spin text-[#e3cfd8]" />
-                <span className="text-xs font-bold text-[rgba(245,245,245,0.4)] tracking-widest uppercase">Deleting from Shopify & iThink...</span>
+                <span className="text-xs font-bold text-[rgba(245,245,245,0.4)] tracking-widest uppercase">Deleting from Shopify & Shiprocket...</span>
              </div>
           </motion.div>
         )}

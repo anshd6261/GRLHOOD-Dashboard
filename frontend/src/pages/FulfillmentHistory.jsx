@@ -41,7 +41,7 @@ export default function FulfillmentHistory({ onResume }) {
     setRuns(next);
   };
 
-  // Fetch expected delivery dates for a run's AWBs via iThink tracking (max 10 AWB/request)
+  // Fetch expected delivery dates for a run's AWBs via Shiprocket tracking
   const fetchEdd = useCallback(async (run) => {
     const awbToOrder = {};
     (run.shipResults?.results || []).forEach(r => { if (r.success && r.awb) awbToOrder[r.awb] = r.orderId; });
@@ -164,7 +164,7 @@ export default function FulfillmentHistory({ onResume }) {
               {/* Errors banner (collapsed view) */}
               {failed.length > 0 && (
                 <div className="mt-2 text-[10px] text-[#ff1493] flex items-center gap-1.5">
-                  <AlertTriangle size={10} /> {failed.length} iThink error{failed.length > 1 ? 's' : ''} — expand for details
+                  <AlertTriangle size={10} /> {failed.length} Shiprocket error{failed.length > 1 ? 's' : ''} — expand for details
                 </div>
               )}
             </div>
@@ -223,10 +223,10 @@ export default function FulfillmentHistory({ onResume }) {
                   </div>
                 </div>
 
-                {/* iThink errors */}
+                {/* Shiprocket errors */}
                 {failed.length > 0 && (
                   <div>
-                    <div className="text-[9px] uppercase font-bold text-[#ff1493] tracking-wider mb-1.5 flex items-center gap-1"><AlertTriangle size={9} /> iThink Errors</div>
+                    <div className="text-[9px] uppercase font-bold text-[#ff1493] tracking-wider mb-1.5 flex items-center gap-1"><AlertTriangle size={9} /> Shiprocket Errors</div>
                     <div className="space-y-1 max-h-40 overflow-y-auto">
                       {failed.map((f, i) => (
                         <div key={i} className="text-[10px] px-2.5 py-1.5 rounded-lg bg-[rgba(255,20,147,0.05)] border border-[rgba(255,20,147,0.1)]">
@@ -253,7 +253,7 @@ export default function FulfillmentHistory({ onResume }) {
                               {s.courier && <span className="uppercase text-[9px] font-bold text-[rgba(245,245,245,0.35)]">{s.courier}</span>}
                               {t?.status && <span className="text-[9px] text-[#e3cfd8]">{t.status}</span>}
                               {t?.edd && <span className="text-[9px] text-emerald-400 font-bold">EDD {t.edd}</span>}
-                              <a href={s.trackingUrl || `https://my.ithinklogistics.com/shipments`} target="_blank" rel="noopener noreferrer"
+                              <a href={s.trackingUrl || `https://shiprocket.co/tracking/${s.awb}`} target="_blank" rel="noopener noreferrer"
                                 className="font-mono text-emerald-400 hover:underline flex items-center gap-1">
                                 {s.awb} <ExternalLink size={8} className="opacity-50" />
                               </a>

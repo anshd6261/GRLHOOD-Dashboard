@@ -8,7 +8,7 @@ require('dotenv').config();
 const { getUnfulfilledOrders, searchOrders, assignSkuToProduct, getOrder } = require('./shopify');
 const { processOrders } = require('./processor');
 // RTO prediction now powered by Shiprocket Sense API (shiprocket_sense.js)
-const ithink = require('./ithink');
+const courier = require('./shipping'); // Shiprocket (replaced iThink Logistics)
 const shiprocketSense = require('./shiprocket_sense');
 const riskValidator = require('./riskValidator'); // Fixed Import
 const { v4: uuidv4 } = require('uuid');
@@ -43,7 +43,7 @@ app.get('/api/status', (req, res) => {
         status: 'online',
         store: process.env.SHOPIFY_STORE_DOMAIN,
         connected: !!(process.env.SHOPIFY_CLIENT_ID && process.env.SHOPIFY_CLIENT_SECRET),
-        ithink: !!(process.env.ITHINK_ACCESS_TOKEN && process.env.ITHINK_SECRET_KEY),
+        shiprocket: courier.isConfigured(),
         senseKey: !!(process.env.SHIPROCKET_SENSE_API_KEY),
         senseSecret: !!(process.env.SHIPROCKET_SENSE_API_SECRET),
         bingWebmaster: !!(process.env.BING_WEBMASTER_API_KEY),
@@ -142,12 +142,24 @@ async function handleOrders(req, res) {
 
         console.log(`[API] Fetching orders... Options:`, { daysLookback, startDate, endDate, statusMode });
 
-        // Fetch from Shopify. (iThink creates the AWB at ship time; AWB shows via
-        // Shopify fulfillment tracking, so no separate aggregator order-list fetch is needed.)
-        const rawOrders = await getUnfulfilledOrders(daysLookback, startDate, endDate, statusMode);
+        // Shopify orders + Shiprocket's view of them (AWB, status, shipment) in parallel.
+        // Shiprocket is non-blocking: if it fails the rows still load (AWB then comes
+        // from Shopify fulfillment tracking in the processor).
+        const [rawOrders, srList] = await Promise.all([
+            getUnfulfilledOrders(daysLookback, startDate, endDate, statusMode),
+            courier.isConfigured() ? courier.orderMap().catch(e => { console.warn('[API] Shiprocket map failed:', e.message); return null; }) : null,
+        ]);
 
-        // Shipping data map (AWB/status) — populated from Shopify fulfillment in the processor.
+        // Shopify order name -> { AWB, Shiprocket status, shipment id }
         const rtoMap = {};
+        if (srList) {
+            for (const [key, r] of srList.entries()) {
+                if (key.startsWith('A:') || key.startsWith('S:')) continue;
+                const entry = { rsOrderId: r.shipmentId, srOrderId: r.orderId, rsStatus: r.status || '', courier: r.courier || '', awb: r.awb || '' };
+                rtoMap[key] = entry;
+                rtoMap[key.replace('#', '')] = entry;
+            }
+        }
 
         // RTO risk: try quick cache lookup only (don't block order loading with Sense API calls)
         // Full Sense API calls happen via separate /api/rto-check endpoint
@@ -594,7 +606,7 @@ app.post('/api/upload-portal', async (req, res) => {
 app.post('/api/orders/:id/cancel', async (req, res) => {
     try {
         const numericId = req.params.id; // e.g., 123456789 from Shopify
-        const { orderName, awb } = req.body; // e.g., #1005, and the iThink AWB if shipped
+        const { orderName, awb } = req.body; // e.g., #1005, and the Shiprocket AWB if shipped
 
         if (!numericId || !orderName) {
             return res.status(400).json({ error: 'Missing numeric ID or orderName' });
@@ -602,10 +614,10 @@ app.post('/api/orders/:id/cancel', async (req, res) => {
 
         console.log(`[API] Processing Cancellation for Order ${orderName} (${numericId}), awb=${awb || 'none'}...`);
 
-        // Cancel on iThink (by AWB, only if shipped) + Shopify in parallel
+        // Cancel on Shiprocket (by AWB if shipped, else by order name) + Shopify in parallel
         const { cancelOrder: shopifyCancelOrder } = require('./shopify');
         const [itlResult, shopifyResult] = await Promise.allSettled([
-            awb ? ithink.cancelOrder(awb) : Promise.resolve({ success: true, message: 'No AWB — nothing to cancel on courier' }),
+            awb ? courier.cancelOrder(awb) : courier.cancelByOrderName(orderName),
             shopifyCancelOrder(numericId)
         ]);
 
@@ -662,8 +674,8 @@ app.get('/api/orders/verified', (req, res) => {
     }
 });
 
-// 7.5 Generate Label (iThink — print by AWB/waybill)
-app.post('/api/rapidshyp/label', async (req, res) => {
+// 7.5 Generate Label (Shiprocket — by AWB)
+app.post(['/api/rapidshyp/label', '/api/shipping/label'], async (req, res) => {
     try {
         const { awbs, awb } = req.body;
         const awbList = (Array.isArray(awbs) ? awbs : [awbs || awb]).filter(Boolean).map(String);
@@ -673,7 +685,7 @@ app.post('/api/rapidshyp/label', async (req, res) => {
         }
 
         console.log(`[API] Generating label for AWB(s):`, awbList);
-        const result = await ithink.printLabel(awbList);
+        const result = await courier.printLabel(awbList);
 
         if (result.success) {
             res.json(result.data);
@@ -716,53 +728,62 @@ app.get('/api/proxy-pdf', async (req, res) => {
 });
 
 // ==========================================
-// ITHINK LOGISTICS FULFILLMENT ENDPOINTS
-// (Paths kept under /api/rapidshyp/* for frontend compatibility; backed by iThink.)
+// SHIPROCKET FULFILLMENT ENDPOINTS
+// (Paths kept under /api/rapidshyp/* for frontend compatibility; backed by Shiprocket.
+//  /api/shipping/* answers too.)
 // ==========================================
 
-// Approve — iThink has no separate approve step (order creation assigns the AWB
-// directly). Kept as an instant no-op so the wizard's approve stage completes.
-app.post('/api/rapidshyp/approve-batch', async (req, res) => {
-    const { orderIds } = req.body;
-    const cleanIds = (orderIds || []).map(id => id.toString().replace('#', ''));
-    res.json({
-        success_count: cleanIds.length,
-        alreadyApproved_count: 0,
-        failure_count: 0,
-        remark: 'iThink: no approval needed — AWB is assigned at ship time',
-        shipmentMap: {},
-        approved: cleanIds.map(orderId => ({ orderId })),
-        alreadyApproved: [],
-        failed: [],
-    });
+// Approve — Shiprocket has no approve step: Shopify orders arrive through its
+// channel. This checks every order is there (and not cancelled) before shipping.
+app.post(['/api/rapidshyp/approve-batch', '/api/shipping/approve-batch'], async (req, res) => {
+    try {
+        const { orderIds } = req.body;
+        const cleanIds = (orderIds || []).map(id => id.toString().replace('#', ''));
+        const r = await courier.checkOrders(cleanIds);
+        res.json({
+            success_count: r.found.length,
+            alreadyApproved_count: 0,
+            failure_count: r.missing.length,
+            remark: r.missing.length ? `${r.missing.length} not ready in Shiprocket` : 'All orders are in Shiprocket',
+            shipmentMap: r.shipmentMap,
+            approved: r.found.map(orderId => ({ orderId })),
+            alreadyApproved: [],
+            failed: r.missing,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
-// Resolve shipments — not applicable for iThink (AWB is created at ship time).
-// Kept as a no-op returning an empty map so the wizard flow proceeds.
-app.post('/api/rapidshyp/resolve-shipments', async (req, res) => {
-    const { orderIds } = req.body;
-    res.json({ shipmentMap: {}, found: 0, total: (orderIds || []).length, notInMap: 0, inMapNoShipment: 0 });
+// Resolve shipments — Shopify order name -> Shiprocket shipment id
+app.post(['/api/rapidshyp/resolve-shipments', '/api/shipping/resolve-shipments'], async (req, res) => {
+    try {
+        const ids = (req.body.orderIds || []).map(id => id.toString().replace('#', ''));
+        const r = await courier.checkOrders(ids);
+        res.json({ shipmentMap: r.shipmentMap, found: r.found.length, total: ids.length, notInMap: r.missing.length, inMapNoShipment: 0 });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
-// Ship — create the order(s) on iThink. The waybill (AWB) is returned immediately.
-// Frontend sends full order objects (address + items + payment) under `orders`.
-// Courier: by default iThink's own recommendation engine assigns the courier.
-// Pass `logistics` (e.g. "xpressbees", "dtdc") to force a specific courier —
-// used for manual re-ship after a serviceability failure.
+// Ship — find each order in Shiprocket, assign its AWB, book the pickup.
+// Frontend sends order objects (orderId + address + payment) under `orders`.
+// Courier: Shiprocket's recommendation (your courier priority rules) unless
+// `logistics` names one from the courier picker (manual re-ship).
 // Failed shipments are auto-diagnosed (pincode serviceability + courier
 // alternatives) so the UI can offer a manual courier picker.
-app.post('/api/rapidshyp/assign-batch', async (req, res) => {
+app.post(['/api/rapidshyp/assign-batch', '/api/shipping/assign-batch'], async (req, res) => {
     try {
         const { orders, orderIds, logistics } = req.body;
         if (!orders?.length) {
             return res.status(400).json({
-                error: 'Missing order data. iThink needs full order details (address + items) to ship. Re-run from the wizard.',
+                error: 'Missing order data. Re-run from the wizard.',
                 results: (orderIds || []).map(id => ({ orderId: String(id).replace('#', ''), success: false, message: 'No order data sent' })),
             });
         }
 
-        console.log(`[API] iThink ship: creating ${orders.length} order(s)${logistics ? ` via ${logistics}` : ' (auto courier)'}`);
-        const result = await ithink.createOrders(orders, logistics ? { logistics } : {});
+        console.log(`[API] Shiprocket ship: ${orders.length} order(s)${logistics ? ` via ${logistics}` : ' (auto courier)'}`);
+        const result = await courier.createOrders(orders, logistics ? { logistics } : {});
 
         // Record orderNumber→AWB so the NDR board tracks these shipments even
         // if the store order's awb_no backfill lags.
@@ -776,7 +797,7 @@ app.post('/api/rapidshyp/assign-batch', async (req, res) => {
         const failures = result.results.filter(r => !r.success && r.pincode);
         await Promise.all(failures.slice(0, 15).map(async f => { // cap to avoid hammering the API
             try {
-                f.diagnosis = await ithink.diagnoseServiceability({
+                f.diagnosis = await courier.diagnoseServiceability({
                     pincode: f.pincode,
                     paymentMethod: f.paymentMethod,
                     mrp: f.mrp,
@@ -788,34 +809,39 @@ app.post('/api/rapidshyp/assign-batch', async (req, res) => {
 
         res.json(result);
     } catch (e) {
-        console.error('[API] iThink ship error:', e.response?.data || e.message);
+        console.error('[API] Shiprocket ship error:', e.response?.data || e.message);
         res.status(500).json({ error: e.message });
     }
 });
 
 // Diagnose a pincode: serviceability + available couriers with rates/TAT.
-app.post('/api/rapidshyp/diagnose', async (req, res) => {
+app.post(['/api/rapidshyp/diagnose', '/api/shipping/diagnose'], async (req, res) => {
     try {
         const { pincode, payment, paymentMethod, mrp } = req.body;
         if (!pincode) return res.status(400).json({ error: 'No pincode provided' });
         const method = paymentMethod || (String(payment || '').toLowerCase().includes('prepaid') ? 'prepaid' : 'cod');
-        const result = await ithink.diagnoseServiceability({ pincode, paymentMethod: method, mrp: mrp || 0 });
+        const result = await courier.diagnoseServiceability({ pincode, paymentMethod: method, mrp: mrp || 0 });
         res.json({ success: true, ...result });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
     }
 });
 
-// Schedule Pickup — iThink schedules pickup automatically at order creation. No-op.
-app.post('/api/rapidshyp/schedule-pickup', async (req, res) => {
-    res.json({ success: true, scheduled: 0, message: 'iThink schedules pickup automatically at order creation' });
+// Schedule Pickup — ship already books it; this re-books for given shipments/AWBs.
+app.post(['/api/rapidshyp/schedule-pickup', '/api/shipping/schedule-pickup'], async (req, res) => {
+    try {
+        const list = req.body.assignments || [];
+        const ids = list.map(a => a.shipmentId).filter(Boolean);
+        res.json(await courier.bookPickup(ids));
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
-// Wallet — attempts iThink wallet endpoints; the public API does not document
-// one, so this degrades gracefully with a dashboard link when unavailable.
-app.get('/api/rapidshyp/wallet', async (req, res) => {
+// Wallet — Shiprocket wallet balance
+app.get(['/api/rapidshyp/wallet', '/api/shipping/wallet'], async (req, res) => {
     try {
-        const result = await ithink.getWalletBalance();
+        const result = await courier.getWalletBalance();
         res.json(result);
     } catch (e) {
         res.json({ success: false, balance: null, message: e.message });
@@ -823,12 +849,12 @@ app.get('/api/rapidshyp/wallet', async (req, res) => {
 });
 
 // Track a shipment by AWB
-app.post('/api/rapidshyp/track', async (req, res) => {
+app.post(['/api/rapidshyp/track', '/api/shipping/track'], async (req, res) => {
     try {
         const { awb, awbs } = req.body;
         const list = (Array.isArray(awbs) ? awbs : [awbs || awb]).filter(Boolean);
         if (list.length === 0) return res.status(400).json({ error: 'No AWB provided' });
-        const result = await ithink.trackOrder(list);
+        const result = await courier.trackOrder(list);
         res.json(result);
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -836,11 +862,11 @@ app.post('/api/rapidshyp/track', async (req, res) => {
 });
 
 // Pincode serviceability
-app.post('/api/rapidshyp/pincode', async (req, res) => {
+app.post(['/api/rapidshyp/pincode', '/api/shipping/pincode'], async (req, res) => {
     try {
         const { pincode } = req.body;
         if (!pincode) return res.status(400).json({ error: 'No pincode provided' });
-        const result = await ithink.checkPincode(pincode);
+        const result = await courier.checkPincode(pincode);
         res.json(result);
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -848,9 +874,9 @@ app.post('/api/rapidshyp/pincode', async (req, res) => {
 });
 
 // Courier rates
-app.post('/api/rapidshyp/rate', async (req, res) => {
+app.post(['/api/rapidshyp/rate', '/api/shipping/rate'], async (req, res) => {
     try {
-        const result = await ithink.getRate(req.body || {});
+        const result = await courier.getRate(req.body || {});
         res.json(result);
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -858,9 +884,9 @@ app.post('/api/rapidshyp/rate', async (req, res) => {
 });
 
 // Warehouses (pickup addresses)
-app.get('/api/rapidshyp/warehouses', async (req, res) => {
+app.get(['/api/rapidshyp/warehouses', '/api/shipping/warehouses'], async (req, res) => {
     try {
-        const result = await ithink.getWarehouses(req.query.warehouseId);
+        const result = await courier.getWarehouses(req.query.warehouseId);
         res.json(result);
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -868,12 +894,12 @@ app.get('/api/rapidshyp/warehouses', async (req, res) => {
 });
 
 // Helper: print labels by AWB + upload PDF(s) to Dropbox.
-// >100 AWBs produce multiple PDFs (iThink caps 100/call) — all are uploaded.
+// >100 AWBs produce multiple PDFs (100 per PDF) — all are uploaded.
 async function printLabelsToDropbox(awbList) {
     const awbs = (awbList || []).filter(Boolean).map(String);
     if (awbs.length === 0) return { success: false, error: 'No AWB numbers provided' };
 
-    const labelResult = await ithink.printLabel(awbs);
+    const labelResult = await courier.printLabel(awbs);
     if (!labelResult.success) {
         return { success: false, error: labelResult.message || 'Label generation failed', labelUrls: labelResult.labelUrls || [] };
     }
@@ -894,10 +920,10 @@ async function printLabelsToDropbox(awbList) {
 }
 
 // Bulk Generate Labels (by AWB) + Upload to Dropbox
-app.post('/api/rapidshyp/bulk-labels-dropbox', async (req, res) => {
+app.post(['/api/rapidshyp/bulk-labels-dropbox', '/api/shipping/bulk-labels-dropbox'], async (req, res) => {
     try {
         const { awbs, orderIds } = req.body;
-        // orderIds may carry AWBs in the iThink world (waybill == shipment id)
+        // orderIds may carry AWBs (older callers)
         const awbList = (awbs && awbs.length ? awbs : orderIds) || [];
         const result = await printLabelsToDropbox(awbList);
         if (!result.success) return res.status(400).json(result);
@@ -909,7 +935,7 @@ app.post('/api/rapidshyp/bulk-labels-dropbox', async (req, res) => {
 });
 
 // Bulk Generate Labels by AWB (fallback path)
-app.post('/api/rapidshyp/bulk-labels-by-orders', async (req, res) => {
+app.post(['/api/rapidshyp/bulk-labels-by-orders', '/api/shipping/bulk-labels-by-orders'], async (req, res) => {
     try {
         const { awbs, orderIds } = req.body;
         const awbList = (awbs && awbs.length ? awbs : orderIds) || [];
@@ -926,7 +952,7 @@ app.post('/api/rapidshyp/bulk-labels-by-orders', async (req, res) => {
 });
 
 // ==========================================
-// NDR MANAGEMENT (iThink store orders + tracking board)
+// NDR MANAGEMENT (Shiprocket orders + tracking board)
 // ==========================================
 const ndr = require('./ndr');
 

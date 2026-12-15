@@ -1,10 +1,10 @@
-const ithink = require('./ithink');
+const shipping = require('./shipping'); // Shiprocket (replaced iThink)
 const whatsapp = require('./whatsapp');
 
 /**
  * NDR / Shipment Board
  *
- * Builds a full picture of every synced store order + its live courier
+ * Builds a full picture of every Shiprocket order + its live courier
  * status, bucketed for the NDR-management dashboard:
  *
  *   orders     — every synced store order (the master list)
@@ -14,8 +14,8 @@ const whatsapp = require('./whatsapp');
  *   ndr        — Undelivered (failed delivery attempt) — the actionable bucket
  *   rto        — any RTO status
  *
- * Status names come from iThink's documented tracking table. The status CODE
- * (UD/DL/RT/CN) is coarse, so bucketing uses the status NAME.
+ * Status names are Shiprocket's (order status / tracking "sr-status-label"),
+ * title-cased by shipping.js ("PICKUP SCHEDULED" -> "Pickup Scheduled").
  */
 
 // current_status name → bucket
@@ -25,11 +25,14 @@ const whatsapp = require('./whatsapp');
 const STATUS_BUCKET = [
     [/^delivered$/i, 'delivered'],
     [/^rto/i, 'rto'],
-    [/^(undelivered|damaged)$/i, 'ndr'],
-    [/^(manifested|not picked|pending pickup|pickup scheduled)$/i, 'manifested'],
-    [/^(picked ?up|in transit|reached at destination|out for delivery|out of delivery area|delayed|misrouted)$/i, 'transit'],
-    [/^cancelled$/i, 'cancelled'],
+    [/^(undelivered|damaged|lost|destroyed|disposed off)$/i, 'ndr'],
+    [/^(manifested|manifest generated|not picked|pending pickup|pickup scheduled|pickup queued|pickup generated|pickup rescheduled|pickup error|pickup exception|out for pickup|ready to ship|awb assigned|label generated)$/i, 'manifested'],
+    [/^(picked ?up|shipped|in transit|in transit-at destination hub|reached at destination hub|reached destination hub|out for delivery|out of delivery area|delayed|misrouted|handover to courier|box packing|fc allocated|fc manifest generated|packed|reached back at seller city)$/i, 'transit'],
+    [/^cancel+ed$/i, 'cancelled'],
+    [/^(new|invoiced|processing|on hold|pending)$/i, 'orders'],
 ];
+
+const niceStatus = (s) => String(s || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).replace(/\bRto\b/g, 'RTO');
 
 const bucketFor = (status) => {
     const s = String(status || '').trim();
@@ -65,7 +68,7 @@ const TRACK_TTL_MS = 5 * 60 * 1000;
 
 const fs = require('fs');
 const CACHE_FILE = '/tmp/ndr_cache.json';
-// /tmp caches (per-instance, fine to be cold — they rebuild from iThink)
+// /tmp caches (per-instance, fine to be cold — they rebuild from Shiprocket + Shopify)
 try {
     const disk = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf-8'));
     storeDetailsCache = disk.storeDetailsCache || {};
@@ -122,7 +125,7 @@ const persistCaches = () => {
 /**
  * Register orderNumber→AWB mappings (from ship runs / the admin browser's
  * awbMap) so standalone-created shipments still get live tracking on the
- * board even when the synced store order carries no awb_no.
+ * board even when the Shiprocket order record has no AWB yet.
  */
 const registerAwbs = (map) => {
     let added = 0;
@@ -181,26 +184,37 @@ const buildBoard = async (days = WINDOW_DAYS, refresh = false) => {
     const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
     const start = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
 
-    // 1. Synced store order ids (Shopify platform = 2)
-    const listRes = await ithink.storeOrderList(fmtDate(start), fmtDate(now));
-    const orderIds = listRes.orderIds || [];
+    // 1. Shiprocket orders (Shopify channel) in the window
+    const srOrders = await shipping.listOrders(windowDays, refresh);
 
-    // 2. Store order details — cached per id, but re-fetch orders that have no
-    //    AWB yet (the AWB gets backfilled onto the store order once shipped).
-    const missing = orderIds.filter(id => !storeDetailsCache[id] || !storeDetailsCache[id].awb_no);
-    await mapLimit(chunk(missing, 10), 6, async (ids) => {
-        const map = await ithink.getStoreOrderDetails(ids);
-        Object.entries(map).forEach(([id, det]) => { storeDetailsCache[id] = det; });
-    });
+    // 2. Customer phone / email / full address from Shopify (Shiprocket masks
+    //    phone numbers in its API). Cached per order; only new ones are fetched.
+    const needShopify = srOrders.filter(r => !storeDetailsCache[r.channelOrderId]);
+    if (needShopify.length) {
+        try {
+            const { getOrdersByDateRange } = require('./shopify');
+            const raw = await getOrdersByDateRange(start.toISOString(), now.toISOString());
+            (raw || []).forEach(o => {
+                const key = String(o.name || '').replace('#', '').trim().toUpperCase();
+                const a = o.shippingAddress || {};
+                storeDetailsCache[key] = {
+                    shopifyId: String(o.id || '').split('/').pop(),
+                    phone: a.phone || o.phone || o.customer?.phone || '',
+                    email: o.email || o.customer?.email || '',
+                    address: [a.address1, a.address2].filter(Boolean).join(', '),
+                    name: a.name || '',
+                };
+            });
+        } catch (e) { console.warn('[NDR] Shopify contact lookup failed:', e.message); }
+    }
 
-    const details = orderIds.map(id => ({ shopifyId: id, ...(storeDetailsCache[id] || {}) }))
-        .filter(d => d.order_number || d.order_id);
+    const details = srOrders.map(r => ({ ...r, shop: storeDetailsCache[r.channelOrderId] || {} }));
 
     // 3. Tracking — terminal journeys (Delivered / RTO Delivered / Cancelled)
     //    never change, so they're served from cache forever; live journeys
     //    re-fetch after TRACK_TTL (or immediately on refresh).
     // AWB source: store record, else the registered override map
-    const awbFor = (d) => d.awb_no || awbOverrides[String(d.order_number || '').replace('#', '').trim()] || '';
+    const awbFor = (d) => d.awb || awbOverrides[String(d.channelOrderId || '').trim()] || '';
     const awbs = [...new Set(details.map(awbFor).filter(Boolean))];
     const trackMap = {};
     const needFetch = [];
@@ -213,7 +227,7 @@ const buildBoard = async (days = WINDOW_DAYS, refresh = false) => {
         }
     }
     await mapLimit(chunk(needFetch, 10), 6, async (batch) => {
-        const r = await ithink.trackOrder(batch);
+        const r = await shipping.trackOrder(batch);
         if (r.success && r.data) {
             Object.entries(r.data).forEach(([awb, t]) => {
                 trackMap[awb] = t;
@@ -229,8 +243,8 @@ const buildBoard = async (days = WINDOW_DAYS, refresh = false) => {
     const orders = details.map(d => {
         const awb = awbFor(d);
         const t = awb ? (trackMap[awb] || null) : null;
-        const status = t?.current_status || '';
-        const bucket = awb ? bucketFor(status) : 'orders';
+        const status = t?.current_status || (awb ? niceStatus(d.status) : '');
+        const bucket = /cancel/i.test(d.status || '') ? 'cancelled' : (awb ? bucketFor(status) : 'orders');
         const last = t?.last_scan_details || {};
         // Scan history: when did RTO start / when was the (last) NDR attempt
         const scans = Array.isArray(t?.scan_details) ? t.scan_details : [];
@@ -256,22 +270,19 @@ const buildBoard = async (days = WINDOW_DAYS, refresh = false) => {
                 location: s.scan_location || '',
                 remark: s.remark || '',
             }));
-        // iThink/Shopify payment_mode: 'paid' = prepaid; 'pending' or 'cod' =
-        // COD (collect on delivery); 'partially_paid' = advance + COD balance.
-        const pm = String(d.payment_mode || '').toLowerCase();
-        const isPartial = pm.includes('partial');
-        const isCod = isPartial || pm === 'cod' || pm === 'pending' || pm === 'unpaid';
-        // COD amount still to collect on delivery (for accurate remittance-to-collect)
-        const codAmount = isPartial
-            ? Math.max(0, (parseFloat(d.total_amount) || 0) - (parseFloat(d.advance_amount) || 0))
-            : (isCod ? (parseFloat(d.total_amount) || 0) : 0);
+        const isCod = !!d.isCod;
+        const isPartial = false;
+        const codAmount = isCod ? d.total : 0;
+        const orderKey = String(d.channelOrderId || '').trim();
 
         return {
-            shopifyId: d.shopifyId,
-            orderNumber: d.order_number || '',
-            orderDate: d.order_date || '',
+            shopifyId: d.shop.shopifyId || '',
+            shiprocketOrderId: d.orderId,
+            shipmentId: d.shipmentId,
+            orderNumber: d.orderNumber || '',
+            orderDate: d.createdAt || '',
             awb,
-            courier: t?.logistic || '',
+            courier: t?.logistic || d.courier || '',
             status: status || (awb ? 'AWB Assigned' : 'Not Shipped'),
             statusDateTime: last.status_date_time || '',
             scanLocation: last.scan_location || '',
@@ -281,35 +292,29 @@ const buildBoard = async (days = WINDOW_DAYS, refresh = false) => {
             ndrDate: ndrAt || (bucket === 'ndr' ? last.status_date_time || '' : ''),
             ndrScanReason: ndrScanReason || (bucket === 'ndr' ? (last.reason || last.remark || '') : ''),
             rtoInitiatedAt: rtoInitiatedAt || (bucket === 'rto' ? last.status_date_time || '' : ''),
-            deliveredAt: deliveredAt || (bucket === 'delivered' ? last.status_date_time || '' : ''),
+            deliveredAt: deliveredAt || t?.delivered_date || d.deliveredDate || (bucket === 'delivered' ? last.status_date_time || '' : ''),
             timeline,
-            note: notesStore[String(d.order_number || '').replace('#', '').trim()] || null,
+            note: notesStore[orderKey] || null,
             requested: (awb && actionsStore[awb]) || null,
-            proof: !!proofsStore[String(d.order_number || '').replace('#', '').trim()],
-            waSentAt: waSentStore[String(d.order_number || '').replace('#', '').trim()] || '',
+            proof: !!proofsStore[orderKey],
+            waSentAt: waSentStore[orderKey] || '',
             attemptCount: parseInt(t?.ofd_count, 10) || 0,
-            edd: [t?.expected_delivery_date, t?.promise_delivery_date].find(v => v && !v.startsWith('0000')) || '',
+            edd: [t?.expected_delivery_date, d.etd].find(v => v && !String(v).startsWith('0000')) || '',
             customer: {
-                name: d.billing_name || '',
-                phone: String(d.customer_phone || '').replace(/\D/g, '').slice(-10),
-                email: d.customer_email || '',
-                address: [d.customer_address1, d.customer_address2 !== d.customer_address1 ? d.customer_address2 : '']
-                    .filter(Boolean).join(', '),
-                city: d.customer_city || '',
-                state: d.customer_state || '',
-                pincode: d.customer_pincode || '',
+                name: d.shop.name || d.customer.name || '',
+                phone: String(d.shop.phone || '').replace(/\D/g, '').slice(-10),
+                email: d.shop.email || d.customer.email || '',
+                address: d.shop.address || d.customer.address || '',
+                city: d.customer.city || '',
+                state: d.customer.state || '',
+                pincode: d.customer.pincode || '',
             },
-            products: (d.products || []).map(p => ({
-                name: p.product_name || '',
-                sku: p.product_sku || '',
-                qty: parseInt(p.product_quantity, 10) || 1,
-                price: parseFloat(p.product_price) || 0,
-            })),
-            totalAmount: parseFloat(d.total_amount) || 0,
+            products: d.products || [],
+            totalAmount: d.total || 0,
             codAmount,
             paymentMode: isPartial ? 'Partially Paid' : (isCod ? 'COD' : 'Prepaid'),
             isCod,
-            trackingUrl: awb ? `https://ithinklogistics.co.in/postship/tracking/${awb}` : '',
+            trackingUrl: awb ? (t?.track_url || `https://shiprocket.co/tracking/${awb}`) : '',
         };
     });
 
@@ -341,47 +346,21 @@ const buildBoard = async (days = WINDOW_DAYS, refresh = false) => {
 };
 
 /**
- * Take an NDR action on a shipment (iThink ndr/add-reattempt-rto.json).
+ * Take an NDR action on a shipment (Shiprocket POST /ndr/{awb}/action).
  * action: 'reattempt' (1) — requires date (Y-m-d); optional phone/address update
  *         'rto' (2)      — requires remark
  */
-const takeAction = async ({ awb, action, date, time, phone, address, addressType, remark }) => {
+const takeAction = async ({ awb, action, date, phone, address, remark }) => {
     if (!awb) return { success: false, message: 'AWB required' };
     const isRto = String(action).toLowerCase() === 'rto';
-
-    const shipment = {
-        awb_numbers: String(awb),
-        ndr_action: isRto ? 2 : 1,
-    };
-    if (isRto) {
-        shipment.rto_remark = remark || 'RTO initiated from GRLHOOD NDR dashboard';
-    } else {
-        // Default reattempt: tomorrow (IST)
-        const d = date || fmtDate(new Date(new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getTime() + 24 * 60 * 60 * 1000));
-        shipment.reattempt_date = d;
-        if (time) shipment.reattempt_time = time;
-        if (phone) shipment.reattempt_mobile_number = String(phone).replace(/\D/g, '').slice(-10);
-        if (address) {
-            shipment.reattempt_address = address;
-            shipment.reattempt_address_type = addressType === 2 ? 2 : 1;
-        }
-    }
-
-    const data = await ithink.postRaw('/ndr/add-reattempt-rto.json', { shipments: [shipment] });
-    const entry = Object.values(data?.data || {})[0] || {};
-    const remarkStr = String(entry.remark || '').toLowerCase();
-    // iThink returns an "error" entry when the AWB is already reattempted/RTO'd —
-    // that's not a failure for us, it means the action is already in place.
-    const alreadyDone = /already marked as reattempt|already marked as rto|already reattempt|already rto/i.test(remarkStr);
-    const ok = (String(data?.status || '').toLowerCase() === 'success' &&
-        String(entry.status || '').toLowerCase() === 'success') || alreadyDone;
+    // Default reattempt date: tomorrow (IST)
+    const d = isRto ? undefined : (date || fmtDate(new Date(new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getTime() + 24 * 60 * 60 * 1000)));
+    const r = await shipping.ndrAction({ awb, action: isRto ? 'rto' : 'reattempt', date: d, phone, address, remark });
     return {
-        success: ok,
-        alreadyDone,
-        message: alreadyDone
-            ? `Already marked for ${isRto ? 'RTO' : 're-attempt'} on iThink`
-            : (entry.remark || data?.html_message || (ok ? 'Done' : 'Action failed')),
-        raw: data,
+        success: r.success,
+        alreadyDone: !!r.alreadyDone,
+        message: r.alreadyDone ? `Already marked for ${isRto ? 'RTO' : 're-attempt'} on Shiprocket` : r.message,
+        raw: r.raw,
     };
 };
 
@@ -455,9 +434,8 @@ const saveNote = (orderNumber, note, author) => {
 };
 
 /**
- * Remittance summary — iThink pays COD out on specific dates. `remittance/get`
- * needs a single date, so we scan the last `days` days, keep the dates that
- * actually paid out, and total them. Cached 30 min.
+ * Remittance summary — COD payouts from Shiprocket (account/details/remittance)
+ * in the last `days` days, totalled. Cached 30 min.
  */
 let remitCache = { ts: 0, data: null };
 const getRemittances = async (days = 45, refresh = false) => {
@@ -468,39 +446,38 @@ const getRemittances = async (days = 45, refresh = false) => {
     const dates = [];
     for (let i = 0; i < days; i++) dates.push(fmtDate(new Date(now.getTime() - i * 864e5)));
 
-    const results = await mapLimit(dates, 6, async (date) => {
-        try {
-            const data = await ithink.postRaw('/remittance/get.json', { remittance_date: date });
-            const rows = Array.isArray(data?.data) ? data.data : [];
-            if (!rows.length) return [];
-            // Per-order breakdown for this payout date (which orders, COD each)
-            let orders = [];
-            try {
-                const det = await ithink.postRaw('/remittance/get_details.json', { remittance_date: date });
-                orders = (Array.isArray(det?.data) ? det.data : []).map(o => ({
-                    awb: o.airway_bill_no || '',
-                    orderNo: o.order_no || '',
-                    amount: parseFloat(o.netpayment) || 0,
-                    deliveredDate: o.delivered_date || '',
-                }));
-            } catch { /* details optional */ }
-            return rows.map(r => ({
-                id: r.remittance_id,
-                date,                                   // ISO for sorting
-                dateLabel: r.remittance_date || date,
-                codGenerated: parseFloat(r.cod_generated) || 0,
-                codRemitted: parseFloat(r.cod_remitted) || 0,
-                billAdjusted: parseFloat(r.bill_adjusted) || 0,
-                refundAdjusted: parseFloat(r.refund_adjusted) || 0,
-                transactionCharges: parseFloat(r.transaction_charges) || 0,
-                transactionGst: parseFloat(r.transaction_gst_charges) || 0,
-                walletAmount: parseFloat(r.wallet_amount) || 0,
-                advanceHold: parseFloat(r.advance_hold) || 0,
-                orderCount: orders.length,
-                orders,
-            }));
-        } catch { return []; }
-    });
+    let rows = [];
+    try { rows = await shipping.getRemittanceRows(days); }
+    catch (e) { console.warn('[NDR] remittance fetch failed:', e.message); }
+    const num = (...v) => { for (const x of v) { const n = parseFloat(x); if (!isNaN(n)) return n; } return 0; };
+    const results = [rows.map(r => {
+        const raw = r.payout_date || r.remittance_date || r.created_at || r.date || '';
+        const dt = new Date(String(raw).replace(' ', 'T'));
+        const iso = isNaN(dt) ? String(raw) : fmtDate(dt);
+        const orders = (r.orders || r.awbs || []).map(o => ({
+            awb: o.awb || o.awb_code || '',
+            orderNo: o.channel_order_id || o.order_id || '',
+            amount: num(o.cod_amount, o.amount),
+            deliveredDate: o.delivered_date || '',
+        }));
+        return {
+            id: r.id || r.crf_id || r.remittance_id || iso,
+            date: iso,
+            dateLabel: raw || iso,
+            codGenerated: num(r.cod_amount, r.cod_generated, r.total_cod, r.remittance_amount),
+            codRemitted: num(r.remittance_amount, r.amount_remitted, r.cod_remitted, r.amount),
+            billAdjusted: num(r.freight_deduction, r.adjusted_amount, r.bill_adjusted),
+            refundAdjusted: num(r.refund_adjusted),
+            transactionCharges: num(r.transaction_charges, r.early_cod_charges),
+            transactionGst: num(r.transaction_gst_charges, r.gst),
+            walletAmount: num(r.wallet_amount, r.transferred_to_wallet),
+            advanceHold: num(r.advance_hold),
+            utr: r.utr || '',
+            status: r.status || '',
+            orderCount: orders.length || num(r.order_count, r.total_orders),
+            orders,
+        };
+    })];
 
     const remittances = results.flat().sort((a, b) => b.date.localeCompare(a.date)); // newest first
     const totals = remittances.reduce((t, r) => ({

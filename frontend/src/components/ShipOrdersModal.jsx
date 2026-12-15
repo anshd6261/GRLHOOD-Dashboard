@@ -105,7 +105,7 @@ export default function ShipOrdersModal({ orders, onClose, onSuccess }) {
       await sleep(250);
       markComplete(2);
 
-      // Step 3: Ship — create each order on iThink (creation assigns the AWB).
+      // Step 3: Ship — Shiprocket assigns the AWB and books pickup.
       setCurrentStep(3);
       // Group order rows by orderId so each shipment carries its full item list.
       const grouped = {};
@@ -127,7 +127,7 @@ export default function ShipOrdersModal({ orders, onClose, onSuccess }) {
         grouped[cleanId].items.push({ model: o.model, category: o.category, sku: o.sku, price: o.price, quantity: 1 });
       });
 
-      // Ship in batches of 10 (iThink's max shipments per API call)
+      // Ship in batches of 10
       const allAssignResults = [];
       const idsToShip = Object.keys(grouped);
       for (let i = 0; i < idsToShip.length; i += 10) {

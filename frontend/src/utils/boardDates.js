@@ -3,12 +3,12 @@
  * directly (tests/boardDates.test.mjs runs this exact module).
  *
  * All calendar comparisons are in IST (Asia/Kolkata) to match Indian
- * business days and iThink's own panel.
+ * business days and Shiprocket's panel.
  */
 
 /**
- * Robust parser for iThink's date strings.
- * iThink returns "YYYY-MM-DD HH:MM:SS" — the space form is NON-standard and
+ * Robust parser for courier date strings.
+ * The server sends "YYYY-MM-DD HH:MM:SS" — the space form is NON-standard and
  * Safari/iOS returns Invalid Date for it. Normalize to "YYYY-MM-DDTHH:MM:SS".
  * Invalid/empty input → epoch (sorts to the bottom, never crashes).
  */
