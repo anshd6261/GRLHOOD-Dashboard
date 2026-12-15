@@ -6,7 +6,7 @@
 if(window.GRLDesignerCore) return;
 var D = document, W = window, CC = null, API = '';
 var SW = 2000, SH = 3478, DEF_BG = '#3b3b40', TS = 300, LH = 420;
-var MARK = { w: 0.09, cx: 0.492, cy: 0.891 };
+var MARK = { w: 0.09, cx: 0.492, cy: 0.881 };
 var FULL = { x:0, y:0, w:1, h:1 };
 var FIN0 = { bri:0, con:0, hi:0, sh:0, blk:0, sat:0, hue:0, warm:0, grain:0, bloom:0 };
 
