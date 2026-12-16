@@ -19,6 +19,12 @@ const ll1 = (v, h) => { const w = v + h; return v * (1 - LLO) + (w > 255 ? 255 :
 /* a view's exposure curve (fits "ex": [m, g] -> 255*m*(v/255)^g), applied over the print area only;
    the Snap views use it to sit at the same brightness as the Tough mockups */
 const EXL = new Map();
+const WM_FILL = 0.38, WM_EDGE = 0.22;
+function hasWM(key) { try { return fs.existsSync(path.join(DIR, key + '-wm.png')); } catch (e) { return false; } }
+function markPx(out, j, f, e) {
+    const a = f / 255 * WM_FILL, d = 1 - e / 255 * WM_EDGE;
+    for (let c = 0; c < 3; c++) { const v = (out[j + c] * (1 - a) + 255 * a) * d; out[j + c] = v > 255 ? 255 : v; }
+}
 function exLut(ex) {
     if (!ex) return null;
     const id = ex.join(',');
@@ -87,7 +93,13 @@ function viewData(key, w, card) {
             }
         }
         const sw = Math.max(120, Math.round(f.w / Math.max(Math.abs(f.u[0]), Math.abs(f.v[0]))));
-        return { W, H, base, gain, ll, ex: sa ? ex : null, sa, map, sw, sh: Math.round(sw * SLOTH / SLOTW) };
+        /* the PREVIEW mark (R = faint white fill, G = faint dark edge), burnt into every preview; never on a print file */
+        let wf = null, we = null;
+        if (hasWM(key)) {
+            const m3 = await rawRGB(file(key, 'wm.png'), W, H, 'linear'); wf = new Uint8Array(W * H); we = new Uint8Array(W * H);
+            for (let q = 0; q < W * H; q++) { wf[q] = m3[q * 3]; we[q] = m3[q * 3 + 1]; }
+        }
+        return { W, H, base, gain, ll, ex: sa ? ex : null, sa, map, sw, sh: Math.round(sw * SLOTH / SLOTW), wf, we };
     })();
     VIEW.set(id, p);
     p.catch(() => VIEW.delete(id));
@@ -146,6 +158,7 @@ async function render(o) {
     const V = await viewData(key, w, card);
     const zoom = Math.max(1, Math.min(3, +o.zoom || 1)), cx = Math.max(0, Math.min(1, +o.cx || 0.5)), cy = Math.max(0, Math.min(1, isFinite(+o.cy) ? +o.cy : 0.5));
     const { W, H, base, gain, ll, ex, sa, map, sw, sh } = V, { data: a, al, A, B } = art;
+    const wf = card ? null : V.wf, we = card ? null : V.we;
     /* Clear Case (keys 4xx): gain is the case-back mask times the print's light; the phone shows through */
     const clear = key[0] === '4';
     /* the picture fills the print slot (cover), then zoom and position, as the print file does */
@@ -170,9 +183,10 @@ async function render(o) {
         const j = i * 3;
         if (clear) {
             /* ink = the design times its alpha (undo the white flattening); the phone fades out under it */
-            const m = gain[j] / 248, k2 = 1 - t * (m > 1 ? 1 : m), wf = (1 - t) * 255;
-            const c0 = base[j] * k2 + (r - wf) * gain[j] / 255, c1 = base[j + 1] * k2 + (g - wf) * gain[j + 1] / 255, c2 = base[j + 2] * k2 + (b - wf) * gain[j + 2] / 255;
+            const m = gain[j] / 248, k2 = 1 - t * (m > 1 ? 1 : m), wv = (1 - t) * 255;
+            const c0 = base[j] * k2 + (r - wv) * gain[j] / 255, c1 = base[j + 1] * k2 + (g - wv) * gain[j + 1] / 255, c2 = base[j + 2] * k2 + (b - wv) * gain[j + 2] / 255;
             out[j] = c0 > 255 ? 255 : c0 < 0 ? 0 : c0; out[j + 1] = c1 > 255 ? 255 : c1 < 0 ? 0 : c1; out[j + 2] = c2 > 255 ? 255 : c2 < 0 ? 0 : c2;
+            if (wf && (wf[i] || we[i])) markPx(out, j, wf[i], we[i]);
             continue;
         }
         /* a design made for the Clear Case shown on an opaque case: its empty parts take the default case colour */
@@ -181,6 +195,7 @@ async function render(o) {
         if (ll) { const h = ll[i]; if (h) { v0 = ll1(v0, h); v1 = ll1(v1, h); v2 = ll1(v2, h); } }
         if (ex) { const t = sa[i]; if (t) { v0 = ex1(ex, v0, t); v1 = ex1(ex, v1, t); v2 = ex1(ex, v2, t); } }
         out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
+        if (wf && (wf[i] || we[i])) markPx(out, j, wf[i], we[i]);
     }
     return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : quick ? 70 : 84, effort: quick ? 0 : 2 }).toBuffer();
 }
@@ -197,7 +212,7 @@ KEYS.forEach((k) => {
         u: [r(f.u[0]), r(f.u[1]), r(f.u[2] - f.u[0] * nx)], v: [r(f.v[0]), r(f.v[1]), r(f.v[2] - f.v[0] * nx)],
         bb: BBOX[k] || [0, 0, 1, 1],
         /* version of the case lighting, so the light pictures below can be cached for good */
-        lv: crypto.createHash('md5').update(file(k, 'base.webp')).update(file(k, 'gain.webp')).update(hasLL(k) ? file(k, 'll.webp') : '').update(JSON.stringify(f.ex || '')).digest('hex').slice(0, 10)
+        lv: crypto.createHash('md5').update(file(k, 'base.webp')).update(file(k, 'gain.webp')).update(hasLL(k) ? file(k, 'll.webp') : '').update(JSON.stringify(f.ex || '')).update(hasWM(k) ? file(k, 'wm.png') : '').digest('hex').slice(0, 10)
     };
 });
 /* the case's outline, small and soft: lets the Creator keep a moving sticker inside the case */
@@ -212,7 +227,7 @@ function light(key, white) {
     const id = key + (white ? 'w' : 'b');
     if (LIGHT.has(id)) return LIGHT.get(id);
     const p = (async () => {
-        const { W, H, base, gain, ll, ex, sa } = await viewData(key, 0, true);
+        const { W, H, base, gain, ll, ex, sa, wf, we } = await viewData(key, 0, true);
         const out = Buffer.allocUnsafe(W * H * 3);
         const clear = key[0] === '4';
         for (let j = 0, n = W * H * 3; j < n; j++) {
@@ -222,6 +237,7 @@ function light(key, white) {
             if (ll && ll[q]) v = ll1(v, ll[q]);
             if (ex && sa[q]) v = ex1(ex, v, sa[q]);
             out[j] = v > 255 ? 255 : v;
+            if (wf && j % 3 === 2 && (wf[q] || we[q])) markPx(out, j - 2, wf[q], we[q]);
         }
         return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: 86, effort: 3 }).toBuffer();
     })();
