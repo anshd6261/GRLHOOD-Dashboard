@@ -293,13 +293,16 @@ function mountCustomCase(app) {
         }
 
         const sku = await newSku();
+        const fileTail = require('crypto').randomBytes(9).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 10) || String(Date.now());
         const model = clean(req.body.model, 60);
         const caseType = clean(req.body.caseType, 40);
 
         /* Shopify Files (for the bag and the order) and the Dropbox copy go up together */
         const [printFile, previewFile, box] = await Promise.all([
-            putFile(print.buf, sku + '_PRINT.' + print.kind.ext, print.kind.mime),
-            putFile(preview.buf, sku + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
+            /* public CDN names get a random tail so a simple SKU (C1001, C1002…) can't be walked to someone's photo;
+               the SKU itself stays simple everywhere else (order, Dropbox, NBE) */
+            putFile(print.buf, sku + '_' + fileTail + '_PRINT.' + print.kind.ext, print.kind.mime),
+            putFile(preview.buf, sku + '_' + fileTail + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
             toDropbox(sku, model, caseType, print.buf, preview, print.kind.ext).catch((e) => {
                 console.warn('[CUSTOM] dropbox', sku, e.message); return null;
             })
