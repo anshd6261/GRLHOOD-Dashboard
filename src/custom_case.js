@@ -180,6 +180,34 @@ async function sendToNbe(sku, printUrl, filename) {
     return { bytes: bytes.length, nbe: (up.data && up.data.id) || true };
 }
 
+/* --------------------------------------------------- designs per device
+   A device may save 15 designs, all time. The count travels as a signed token the page keeps
+   (localStorage + a first-party cookie); a missing or forged token starts a new device at 0.
+   Requests carrying the pipeline key (the owner's tools) are not counted. */
+const DEVICE_LIMIT = 15;
+const DEV_SECRET = process.env.AUTH_SECRET || require('crypto').createHash('sha256')
+    .update('grl-cc-device|' + (process.env.SHOPIFY_CLIENT_SECRET || '') + '|' + (process.env.DROPBOX_APP_SECRET || '')).digest('hex');
+const devSig = (p) => require('crypto').createHmac('sha256', DEV_SECRET).update(p).digest('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+function readDevice(tok) {
+    const t = String(tok || ''); const i = t.lastIndexOf('.');
+    if (i > 0) {
+        const p = t.slice(0, i), sig = t.slice(i + 1), want = devSig(p);
+        if (sig.length === want.length && require('crypto').timingSafeEqual(Buffer.from(sig), Buffer.from(want))) {
+            try { const o = JSON.parse(Buffer.from(p.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')); if (o && o.d) return { d: String(o.d), n: Math.max(0, o.n | 0) }; } catch (e) {}
+        }
+    }
+    return { d: require('crypto').randomBytes(9).toString('hex'), n: 0 };
+}
+function deviceToken(dev) {
+    const p = Buffer.from(JSON.stringify({ d: dev.d, n: dev.n })).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+    return p + '.' + devSig(p);
+}
+function isOwner(req) {
+    const k = String(req.headers['x-pipeline-key'] || '');
+    const want = process.env.PIPELINE_KEY || process.env.FACTORY_CLOUD_TOKEN || '';
+    return !!(k && want && k === want);
+}
+
 /* ------------------------------------------------------------------ mount */
 function mountCustomCase(app) {
     const r = express.Router();
@@ -276,7 +304,18 @@ function mountCustomCase(app) {
 
     /* The shopper pressed Add to bag. Keep the two images and hand back the SKU
        the bag, the order and NBE will all use for this one case. */
-    r.post('/design', limit, h(async (req) => {
+    r.post('/design', limit, async (req, res, next) => {
+        /* the page sends every token it holds (localStorage, cookie); the highest valid count wins */
+        const toks = [].concat(req.body && req.body.dt || []).slice(0, 4);
+        let dev = null;
+        for (const t of toks) { const d = readDevice(t); if (d.n > 0 && (!dev || d.n > dev.n)) dev = d; }
+        dev = dev || readDevice('');
+        req.grlDevice = dev;
+        if (!isOwner(req) && dev.n >= DEVICE_LIMIT) {
+            return res.status(429).json({ ok: false, limit: true, error: 'You have made ' + DEVICE_LIMIT + ' designs on this device. Message us on WhatsApp to make more.' });
+        }
+        next();
+    }, h(async (req) => {
         const print = fromBase64(req.body.print, MAX_PRINT, 'The print file');
         /* Clear Case: the JPEG arrives with its transparency as a separate grey PNG; join them */
         if (req.body.printAlpha) {
@@ -315,7 +354,10 @@ function mountCustomCase(app) {
             sku,
             print: printFile.url, printId: printFile.id,
             preview: previewFile.url, previewId: previewFile.id,
-            dropbox: box || null
+            dropbox: box || null,
+            /* the device's new count, signed; the page keeps it */
+            dt: deviceToken({ d: req.grlDevice.d, n: req.grlDevice.n + (isOwner(req) ? 0 : 1) }),
+            left: Math.max(0, DEVICE_LIMIT - req.grlDevice.n - 1)
         };
     }));
 
