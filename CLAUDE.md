@@ -220,6 +220,12 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - All Products: with one page of products the post-load re-render is skipped; more pages load on the first touch/scroll, not on a timer.
 - What still costs the most on a phone test, and is not theme code: Google's two tags (GA4 + Google tag, from the Google & YouTube app), Shopify's web pixel manager, and the weight of the HTML itself (about 590 KB of inline CSS/JS per page).
 
+### SEO (Dec 2026)
+- Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
+- Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.
+- `/pages/contact` (the form) is unpublished and 301s to `/policies/contact-information`; old dead collection handles (wild, clear-collection, tough-cases, glass-cases, glaze-collection, amore, belladonna) 301 to the live ones.
+- Blog: `BlogPosting` JSON-LD in `snippets/seo-schema.liquid`; article titles end "| GRLHOOD®"; every collection page links its guide (`snippets/grl-coll-journal.liquid`, handle → article map).
+
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Snap, Clear. **Glass ("Gloss") is not shown in any case-type switcher** (setting `v4_enabled` off in `templates/collection.json`, CSS hide in `main-collection`, removed from the sole-page lists in `grl-aesthetic-collection`).
 - Collections are single-select. No collection pills row in the toolbar.
