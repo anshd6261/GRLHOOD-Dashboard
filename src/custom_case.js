@@ -220,7 +220,7 @@ function mountCustomCase(app) {
         const info = [
             'SKU: ' + sku, 'Phone: ' + (model || '-'), 'Case: ' + (caseType || '-'),
             'Saved: ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' IST', '',
-            sku + '_PRINT.' + ext + ' is the file to print.' + (ext === 'png' ? ' Clear Case: the transparent parts stay clear.' : '')
+            sku + '_PRINT.' + ext + ' is the file to print.' + (/clear/i.test(caseType || '') ? ' Clear Case: the transparent parts stay clear.' : '')
         ].join('\n');
         await Promise.all([
             dropbox.uploadFile(token, dir + '/' + sku + '_PRINT.' + ext, printBuf),
