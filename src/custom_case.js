@@ -52,12 +52,41 @@ function fromBase64(value, limit, what) {
 }
 
 /* A SKU of our own, so the custom design never collides with a design number.
-   Short, upper case, and sortable by when it was made. */
-function newSku() {
-    const prefix = (process.env.CUSTOM_SKU_PREFIX || 'C').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'C';
-    const t = (Math.floor(Date.now() / 1000) % 60466176).toString(36).toUpperCase().padStart(5, '0');
-    const r = Math.random().toString(36).slice(2, 4).toUpperCase().padStart(2, '0');
-    return prefix + t + r;   /* e.g. CJ4K7Q2B — short enough to read on the supplier CSV */
+   Plain and sequential, so the supplier's team can write it and find it:
+   C1001, C1002, C1003 ...  The same SKU names the order line, the print file,
+   the Dropbox folder and the image at NBE.  The counter is a shop metafield,
+   written with compareDigest (plus a unique stamp) so two shoppers at the same moment never get the
+   same number.  If Shopify cannot be reached, a short random SKU keeps the
+   shopper's Add to bag working (logged). */
+const SKU_NS = 'grl_custom', SKU_KEY = 'sku_counter', SKU_START = 1000;
+function skuPrefix() {
+    return (process.env.CUSTOM_SKU_PREFIX || 'C').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'C';
+}
+async function newSku() {
+    let last;
+    for (let i = 0; i < 6; i++) {
+        try {
+            const d = await graphqlRequest(`{ shop { id metafield(namespace:"${SKU_NS}", key:"${SKU_KEY}"){ value compareDigest } } }`);
+            const mf = d.shop.metafield;
+            let cur = SKU_START;
+            try { cur = Math.max(SKU_START, parseInt(JSON.parse(mf.value).n, 10) || SKU_START); } catch (e) { /* first SKU */ }
+            const next = cur + 1;
+            /* a unique stamp in every write: Shopify accepts a write that changes nothing whatever
+               the digest, so two shoppers writing the same number would both "succeed" without it */
+            const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+            const r = await graphqlRequest(
+                `mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ metafields{ value } userErrors{ code message } } }`,
+                { m: [{ ownerId: d.shop.id, namespace: SKU_NS, key: SKU_KEY, type: 'json',
+                        value: JSON.stringify({ n: next, s: stamp }), compareDigest: mf ? mf.compareDigest : null }] });
+            const errs = r.metafieldsSet.userErrors || [];
+            if (!errs.length) return skuPrefix() + next;
+            last = new Error(errs.map((e) => e.code + ' ' + e.message).join('; '));
+        } catch (e) { last = e; }
+        await new Promise((ok) => setTimeout(ok, 120 + Math.random() * 380));   /* someone else took it: try the next one */
+    }
+    const t = (Math.floor(Date.now() / 1000) % 60466176).toString(36).toUpperCase();
+    console.warn('[CUSTOM] sku counter unavailable, using a random SKU:', last && last.message);
+    return skuPrefix() + 'X' + t.slice(-5);
 }
 
 const clean = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max || 80);
@@ -249,7 +278,7 @@ function mountCustomCase(app) {
             print.kind = { ext: 'png', mime: 'image/png' };
         }
 
-        const sku = newSku();
+        const sku = await newSku();
         const model = clean(req.body.model, 60);
         const caseType = clean(req.body.caseType, 40);
 

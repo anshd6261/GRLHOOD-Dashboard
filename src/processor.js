@@ -245,6 +245,8 @@ const processOrders = (orders, gstRate = 18, rtoMap = {}, senseRiskMap = {}) => 
                 // Fallback to constructing URL
                 previewUrl = `https://${process.env.SHOPIFY_STORE_DOMAIN}/products/${product.handle}`;
             }
+            // A custom case: the supplier's preview link opens the print file itself
+            if (customPrint) previewUrl = customPrint;
 
             // 5. COGS & PRICE
             const unitCost = variant.inventoryItem?.unitCost?.amount;
