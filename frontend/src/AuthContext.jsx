@@ -15,6 +15,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    try { fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); } catch (e) {}
     setUser(null);
     localStorage.removeItem('grlhood_user');
   };

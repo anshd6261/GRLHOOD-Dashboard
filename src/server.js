@@ -37,6 +37,66 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // Serve Static Frontend (Production)
 app.use(express.static(path.join(__dirname, '../frontend/dist')));
 
+const nodeCrypto = require('crypto');
+/* ---------------------------------------------------------------- sign-in guard
+   Every /api route needs a signed session (cookie `grl_s`, or `Authorization: Bearer`).
+   Sessions are HMAC-signed with AUTH_SECRET (else a key derived from the server's own
+   secrets), last 14 days, and carry the role. NDR logins only reach the NDR routes. */
+const AUTH_SECRET = process.env.AUTH_SECRET || nodeCrypto.createHash('sha256')
+    .update('grl-dash-auth|' + (process.env.SHOPIFY_CLIENT_SECRET || '') + '|' + (process.env.DROPBOX_APP_SECRET || '') + '|' + (process.env.SHIPROCKET_PASSWORD || '')).digest('hex');
+const SESSION_MS = 14 * 24 * 3600 * 1000;
+const b64u = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+const sigOf = (p) => b64u(nodeCrypto.createHmac('sha256', AUTH_SECRET).update(p).digest());
+function makeSession(role, user) {
+    const p = b64u(JSON.stringify({ r: role, u: user, e: Date.now() + SESSION_MS }));
+    return p + '.' + sigOf(p);
+}
+function readSession(req) {
+    let t = '';
+    const ah = String(req.headers.authorization || '');
+    if (/^Bearer\s+/i.test(ah)) t = ah.replace(/^Bearer\s+/i, '').trim();
+    if (!t || t.indexOf('.') < 0) {
+        const m = String(req.headers.cookie || '').match(/(?:^|;\s*)grl_s=([^;]+)/);
+        if (m) t = decodeURIComponent(m[1]);
+    }
+    const i = t.lastIndexOf('.');
+    if (i < 1) return null;
+    const p = t.slice(0, i), sig = t.slice(i + 1), want = sigOf(p);
+    if (sig.length !== want.length || !nodeCrypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+    try {
+        const o = JSON.parse(Buffer.from(p.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+        if (!o || !o.r || !(o.e > Date.now())) return null;
+        return o;
+    } catch (e) { return null; }
+}
+function sameText(a, b) {
+    const x = nodeCrypto.createHash('sha256').update(String(a || '')).digest();
+    const y = nodeCrypto.createHash('sha256').update(String(b || '')).digest();
+    return nodeCrypto.timingSafeEqual(x, y) && String(a || '') === String(b || '');
+}
+const OPEN_API = new Set(['/api/login', '/api/logout', '/api/status', '/api/my-ip', '/api/consultation/submit']);
+const NDR_OK = /^\/api\/(ndr\/|status$|shipping\/track|rapidshyp\/track|logout$)/;
+app.use('/api', (req, res, next) => {
+    const p = (req.originalUrl || '').split('?')[0].replace(/\/+$/, '') || '/';
+    if (req.method === 'OPTIONS' || OPEN_API.has(p)) return next();
+    /* Vercel's weekly cron */
+    if (/^\/api\/seo\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
+    const s = readSession(req);
+    if (!s) return res.status(401).json({ success: false, error: 'Please sign in again.' });
+    if ((s.r === 'ndr' || s.r === 'ndr-agent') && !NDR_OK.test(p)) return res.status(403).json({ success: false, error: 'Not allowed for this login.' });
+    req.session = s;
+    next();
+});
+function startSession(res, role, user) {
+    const token = makeSession(role, user);
+    res.setHeader('Set-Cookie', 'grl_s=' + encodeURIComponent(token) + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + Math.floor(SESSION_MS / 1000));
+    return res.json({ success: true, role, token });
+}
+app.post('/api/logout', (req, res) => {
+    res.setHeader('Set-Cookie', 'grl_s=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+    res.json({ success: true });
+});
+
 // 1. Status Check
 app.get('/api/status', (req, res) => {
     res.json({
@@ -69,8 +129,18 @@ app.get('/api/my-ip', async (req, res) => {
 // 1.5 Auth / Login Endpoint
 const SUPPLIER_USER = 'grlhood-nbe';
 const SUPPLIER_HASH = 'db87a0c92c2f2cfb48a150d2fd44cf95:80275893505f787e7028e69be48d86b33a8b906f8c1cd3ec6d87d416ece413cc';
+const ADMIN_USER = 'Anshd6261';
+const ADMIN_HASH = '1bf5a084c51eeff1da8ea41eb4e22b0f:22413810a37ba26b45d140d15643f1673c2563bdf341f464647e0fdfd6134e36';
+function adminLoginOk(username, password) {
+    if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
+        return sameText(username, process.env.ADMIN_USERNAME) && sameText(password, process.env.ADMIN_PASSWORD);
+    }
+    if (username !== ADMIN_USER || !password) return false;
+    const [salt, hash] = ADMIN_HASH.split(':');
+    const got = nodeCrypto.scryptSync(password, salt, 32);
+    return nodeCrypto.timingSafeEqual(got, Buffer.from(hash, 'hex'));
+}
 function supplierLoginOk(username, password) {
-    const nodeCrypto = require('crypto');
     if (process.env.SUPPLIER_USERNAME && process.env.SUPPLIER_PASSWORD) {
         return username === process.env.SUPPLIER_USERNAME && password === process.env.SUPPLIER_PASSWORD;
     }
@@ -80,33 +150,35 @@ function supplierLoginOk(username, password) {
     return nodeCrypto.timingSafeEqual(got, Buffer.from(hash, 'hex'));
 }
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
     let { username, password } = req.body;
     username = (username || '').trim();
     password = (password || '').trim();
     
-    // Hardcoded credentials as per user request
-    if (username === 'Anshd6261' && password === 'Anshd6261') {
-        return res.json({ success: true, role: 'admin', token: 'mock-jwt-admin-token-7x9' });
+    // Owner login. The password is kept only as a salted scrypt hash;
+    // ADMIN_USERNAME / ADMIN_PASSWORD env vars, when set, take over.
+    if (adminLoginOk(username, password)) {
+        return startSession(res, 'admin', username);
     }
-    
+
     // Supplier (NBE) login. The password is kept only as a salted scrypt hash.
     // SUPPLIER_USERNAME / SUPPLIER_PASSWORD env vars, when set, take over.
     if (supplierLoginOk(username, password)) {
-        return res.json({ success: true, role: 'supplier', token: 'mock-jwt-supplier-token-2a4' });
+        return startSession(res, 'supplier', username);
     }
 
-    // NDR management login — sees ONLY the NDR dashboard
-    if (username === 'ITHINKGRL' && password === 'ITHINKGRL') {
-        return res.json({ success: true, role: 'ndr', token: 'mock-jwt-ndr-token-5k8' });
+    // NDR logins (see only the NDR board): only when set on the server
+    if (process.env.NDR_USERNAME && process.env.NDR_PASSWORD
+        && sameText(username, process.env.NDR_USERNAME) && sameText(password, process.env.NDR_PASSWORD)) {
+        return startSession(res, 'ndr', username);
+    }
+    if (process.env.NDR_AGENT_USERNAME && process.env.NDR_AGENT_PASSWORD
+        && sameText(username, process.env.NDR_AGENT_USERNAME) && sameText(password, process.env.NDR_AGENT_PASSWORD)) {
+        return startSession(res, 'ndr-agent', username);
     }
 
-    // NDR agent login (iThink employee): NDR board + welcome/reminders/notes,
-    // every action reported by email to the owner
-    if (username === 'ITHINKGRLL' && password === 'ITHINKGRLL') {
-        return res.json({ success: true, role: 'ndr-agent', token: 'mock-jwt-ndragent-token-9q2' });
-    }
-
+    /* slow down guessing */
+    await new Promise((r) => setTimeout(r, 600));
     return res.status(401).json({ success: false, error: 'Invalid credentials' });
 });
 
