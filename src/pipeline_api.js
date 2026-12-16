@@ -186,7 +186,12 @@ const VARIANTS = [
 const SEO_MAP = [['Double Armoured', 'Tough Case'], ['Slim Snap', 'Snap Case'], ['Glass', 'Gloss Case'], ['MagSafe', 'Tough MagSafe'], ['Silicone', 'Silicone Clear']];
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-async function nextSku() {
+/* SKUs never clash: a design's SKU is reserved from one counter in a shop
+   metafield (grl_pipeline.sku_counter), written with compareDigest plus a unique
+   stamp, so two publishes (other tabs, other people, retries) can never take the
+   same number.  The counter never goes below the highest SKU already on a
+   product, and a number some product already carries is skipped.            */
+async function highestSku() {
     let cur = null, mx = 0, pages = 0;
     for (;;) {
         const d = await gql(`query($c:String){ productVariants(first:250, after:$c){ pageInfo{ hasNextPage endCursor } nodes{ sku } } }`, { c: cur });
@@ -196,7 +201,33 @@ async function nextSku() {
         if (!pv.pageInfo.hasNextPage || pages > 40) break;
         cur = pv.pageInfo.endCursor;
     }
-    return String(mx + 1);
+    return mx;
+}
+async function skuTaken(sku, productId) {
+    const d = await gql(`query($q:String){ productVariants(first:5, query:$q){ nodes{ sku product{ id } } } }`, { q: 'sku:' + sku });
+    return d.productVariants.nodes.some((n) => n.sku === String(sku) && (!productId || n.product.id !== productId));
+}
+async function nextSku(productId) {
+    let last;
+    for (let i = 0; i < 8; i++) {
+        try {
+            const d = await gql(`{ shop { id metafield(namespace:"grl_pipeline", key:"sku_counter"){ value compareDigest } } }`);
+            const mf = d.shop.metafield;
+            let n = 0;
+            try { n = parseInt(JSON.parse(mf.value).n, 10) || 0; } catch (e) { /* first use */ }
+            n = Math.max(n, await highestSku()) + 1;
+            while (await skuTaken(n, productId)) n++;
+            const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+            const w = await gql(`mutation($m:[MetafieldsSetInput!]!){ metafieldsSet(metafields:$m){ userErrors{ code message } } }`,
+                { m: [{ ownerId: d.shop.id, namespace: 'grl_pipeline', key: 'sku_counter', type: 'json',
+                        value: JSON.stringify({ n, s: stamp }), compareDigest: mf ? mf.compareDigest : null }] });
+            const errs = w.metafieldsSet.userErrors || [];
+            if (!errs.length) return String(n);
+            last = new Error(errs.map((e) => e.code + ' ' + e.message).join('; '));
+        } catch (e) { last = e; }
+        await sleep(150 + Math.random() * 450);   /* another publish took that number: take the next */
+    }
+    throw new Error('Could not reserve a SKU: ' + (last && last.message));
 }
 async function waitForMedia(productId, ids, maxMs) {
     const started = Date.now();
@@ -637,7 +668,9 @@ function mountPipeline(app) {
 
     r.post('/product/sku', h(async (req) => {
         const pid = req.body.productId;
-        const sku = req.body.sku ? String(req.body.sku) : await nextSku();
+        /* a SKU the browser suggests is only used when no other product has it; otherwise a fresh one is reserved */
+        let sku = req.body.sku ? String(req.body.sku) : '';
+        if (!/^\d+$/.test(sku) || await skuTaken(sku, pid)) sku = await nextSku(pid);
         const pv = await gql(`query($id:ID!){ product(id:$id){ variants(first:100){ nodes{ id title } } } }`, { id: pid });
         const variants = pv.product.variants.nodes;
         const d = await gql(`mutation($pid:ID!,$v:[ProductVariantsBulkInput!]!){ productVariantsBulkUpdate(productId:$pid, variants:$v){ userErrors{ field message } } }`,
@@ -777,6 +810,7 @@ function mountPipeline(app) {
         const url = String(req.body.url || '');
         if (!sku) throw new Error('SKU missing');
         if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) throw new Error('print file must be a Shopify Files URL');
+        if (await require('./custom_case').nbeHasImage(base, key, sku)) return { already: true, nbe: true };
         const file = await axios.get(url, { responseType: 'arraybuffer', timeout: 40000 });
         const FormData = require('form-data');
         const form = new FormData();
@@ -785,7 +819,7 @@ function mountPipeline(app) {
         let bytes = Buffer.from(file.data);
         if (bytes.slice(0, 8).toString('latin1') === 'GRLBIN1\n') bytes = bytes.slice(8);
         if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error('the saved print file is not a JPEG');
-        form.append('image', bytes, { filename: req.body.filename || (sku + '.jpg'), contentType: 'image/jpeg' });
+        form.append('image', bytes, { filename: sku + '.jpg', contentType: 'image/jpeg' });
         const up = await axios.post(base + '/api/external/vendor-images/', form, {
             headers: Object.assign({ 'X-Customer-Api-Key': key }, form.getHeaders()),
             timeout: 45000, maxBodyLength: Infinity, maxContentLength: Infinity, validateStatus: () => true

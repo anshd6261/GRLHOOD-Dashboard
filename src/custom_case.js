@@ -140,11 +140,25 @@ async function putFile(buf, filename, mime) {
    a design like any other, so its print file goes up the same way the pipeline
    sends a published design's.  Untested against the live portal: NBE was down
    when this was written. */
+/* NBE keeps every image it is sent (API users cannot delete), so a design whose
+   SKU is already there is never sent twice, whichever place asks.          */
+async function nbeHasImage(base, key, name) {
+    let url = base + '/api/external/vendor-images/', pages = 0;
+    while (url && pages++ < 50) {
+        const r = await axios.get(url, { headers: { 'X-Customer-Api-Key': key }, timeout: 30000 });
+        const d = r.data || {};
+        if ((d.results || []).some((x) => String(x.name).trim() === String(name).trim())) return true;
+        url = d.next ? String(d.next).replace(/^http:/, 'https:') : null;
+    }
+    return false;
+}
+
 async function sendToNbe(sku, printUrl, filename) {
     const base = (process.env.NBE_API_BASE || '').trim().replace(/\/+$/, '').replace(/\/api\/external$/, '');
     const key = (process.env.NBE_API_KEY || '').trim();
     if (!base || !key) throw new Error('NBE is not configured on the server (NBE_API_BASE / NBE_API_KEY)');
     if (!/^https:\/\/cdn\.shopify\.com\//.test(printUrl)) throw new Error('print file must be a Shopify Files URL');
+    if (await nbeHasImage(base, key, sku)) return { already: true };
 
     const got = await axios.get(printUrl, { responseType: 'arraybuffer', timeout: 60000 });
     const bytes = Buffer.from(got.data);
@@ -305,6 +319,9 @@ function mountCustomCase(app) {
     /* Send one custom design's print file to NBE under its SKU. Called by the
        dashboard when the order is being fulfilled, or by hand for a retry. */
     r.post('/nbe', h(async (req) => {
+        /* not for shoppers: only our own tools (pipeline key) may put images on the supplier portal */
+        const want = (process.env.PIPELINE_KEY || process.env.FACTORY_CLOUD_TOKEN || '').trim();
+        if (!want || String(req.get('x-pipeline-key') || '') !== want) { const e = new Error('Not allowed'); e.status = 403; throw e; }
         const sku = clean(req.body.sku, 40);
         const url = String(req.body.print || '');
         if (!sku) throw new Error('SKU missing');
@@ -314,4 +331,4 @@ function mountCustomCase(app) {
     app.use('/api/custom', r);
 }
 
-module.exports = { mountCustomCase, sendToNbe, newSku };
+module.exports = { mountCustomCase, sendToNbe, newSku, nbeHasImage };
