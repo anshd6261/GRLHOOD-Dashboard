@@ -230,6 +230,14 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - `/pages/contact` (the form) is unpublished and 301s to `/policies/contact-information`; old dead collection handles (wild, clear-collection, tough-cases, glass-cases, glaze-collection, amore, belladonna) 301 to the live ones.
 - Blog: `BlogPosting` JSON-LD in `snippets/seo-schema.liquid`; article titles end "| GRLHOOD®"; every collection page links its guide (`snippets/grl-coll-journal.liquid`, handle → article map).
 
+
+### Storefront changes (Dec 16, 2026)
+- **Collection → collection switch** is a browser view transition, turned on only for that tap (`layout/theme.liquid`: `grl-vt` click hook + head script, `sessionStorage grl_vt`). The header (`grl-hdr`) and case-type pills (`grl-cases`) are held still; everything else crossfades as one picture (so glass keeps its blur and the phone bar stays above the banner); the new banner starts soft (`grl-vt-arr`, small `gac-hero__ph` copy behind it) and sharpens; the cards on screen fade up row by row. First frame waits for `#grl-vt-ready` (after the collection row restores the scroll; max .7 s).
+- **All Products** (`collection.handle == 'all'`, any sort): every load eases in top to bottom (CSS `grlEnt`), held until the first pictures are in (`grl-ent-go`, max 1.2 s); skipped when arriving by the crossfade (`grl-vt-in`).
+- **Product gallery**: case-type and phone switches swap the photos instantly — no animation (owner's call).
+- **Product title v2**: block `custom_liquid_grlHead` in `templates/product.json` (above the title): collection eyebrow (from `custom.grl_collection_links`), left-aligned title, price row with a "Save N%" pill (`data-grl-save` on `product-price`), sold line "N sold in the last 24 hours · Partial COD available"; the offer pill in the sold bar is hidden (the offer card explains it). Hide that one block to get the old centred version back.
+- Home product rows (`.resource-list__carousel slideshow-slides`) fade at the edges only while there is more to scroll (`grl-fe-l/r`).
+- Footer: Shop by phone / Shop by colour columns removed; the column block still has a "Show as a dropdown" option. Collection phone bar glass is lighter (`rgba(236,236,240,.5)`, blur 26px). Free-case sheet closes on the touch itself.
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Snap, Clear. **Glass ("Gloss") is not shown in any case-type switcher** (setting `v4_enabled` off in `templates/collection.json`, CSS hide in `main-collection`, removed from the sole-page lists in `grl-aesthetic-collection`).
 - Collections are single-select. No collection pills row in the toolbar.
