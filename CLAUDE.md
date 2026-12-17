@@ -246,6 +246,15 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - Home offer bar (`grl-topbar`) is no longer rendered. The View All card in the collection row is a plain grey tile with an arrow.
 - Designer on phones: tapping Stickers or Backgrounds opens the tall sheet over the Designer (the tab stays selected when it closes).
 
+### Product page motion and colour (Dec 17, 2026, later)
+- **Load** (`grl-media-gallery`, classes `grl-pl-wp` → `grl-pl-gp`): only the chosen photo shows (other slides hidden while loading); it comes in from blur 14px and scale 1.05 over 1.4 s, then the dots and Case/Phone Colour pills fade in, then the title block rolls in (`GRLRoll.enter`), then the rest of the column; later sections fade up on scroll (`.grl-sr`). A photo change while loading is instant.
+- **Switch** (`refocusSwap`): the old photo blurs to 3px and zooms in to 1.03 (340 ms), the new one cross-fades in at that point and zooms back out while sharpening (900 ms); zoom and blur share timing and curve.
+- **Title block roll**: eyebrow, name, name pill and price (`.grl-preel`, our own copy of the price) slide inside their own masked boxes, transform only. The MagSafe ready pill was removed.
+- **Name pill line** = `custom.grl_tagline` (rewritten per design, Dec 17; source list in the scratchpad `tl/lines_v2.json`); `custom.grl_pill` `url|d` white text, `url|l` black (only very bright prints).
+- **Colour engine** (`snippets/grl-color-engine.liquid`): picks the print's own most colourful hue family (exact colour, so a black case with red gives red), then tones down very light or very saturated picks (`tame`). Used by Add to bag, header pill, case-type card fade, the card tick (white badge, check in the colour), offer card, reviews (stars, check, heading word).
+- Gallery dots: glass pill bottom-right, 16px from the right and bottom; Case Colour drop-up bottom-left above Phone Colour.
+- Model selector shows the Apple logo and the Samsung wordmark instead of the brand word (`GRLLOGO`); other brands keep their names.
+
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Snap, Clear. **Glass ("Gloss") is not shown in any case-type switcher** (setting `v4_enabled` off in `templates/collection.json`, CSS hide in `main-collection`, removed from the sole-page lists in `grl-aesthetic-collection`).
 - Collections are single-select. No collection pills row in the toolbar.
