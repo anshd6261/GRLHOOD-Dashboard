@@ -778,8 +778,18 @@ function mountPipeline(app) {
                 }
             } catch (e) { joined = []; }
         }
+        /* the case also joins its Find Your Style collection (style-*), matched by the style's name */
+        let styleJoined = '';
+        if (styles.length) {
+            try {
+                const sc = await gql(`{ collections(first:30, query:"handle:style-*"){ nodes{ id title handle } } }`);
+                const want = String(styles[0]).trim().toLowerCase();
+                const hit = (sc.collections.nodes || []).find((c) => c.handle.indexOf('style-') === 0 && c.title.trim().toLowerCase() === want);
+                if (hit) { await addToCollection(hit.id, [pid]); styleJoined = hit.handle; }
+            } catch (e) { styleJoined = ''; }
+        }
         return {
-            joined,
+            joined, styleJoined,
             seoTitle, seoDesc, handle: got.handle || '', url: got.onlineStoreUrl || '', tags: got.tags || [],
             styles: got.m1 && got.m1.value ? JSON.parse(got.m1.value) : [],
             groups: got.m2 && got.m2.value ? JSON.parse(got.m2.value) : []
