@@ -296,6 +296,13 @@ function mountCustomCase(app) {
         }
     });
 
+    r.get('/pincode', async (req, res) => {
+        try {
+            const v = await require('./shipping').serviceability(req.query.pin);
+            res.set('Cache-Control', 'public, max-age=600, s-maxage=21600');
+            res.json(v);
+        } catch (e) { res.status(502).json({ ok: false, reason: 'error' }); }
+    });
     r.get('/health', h(async () => ({
         shopify: !!(process.env.SHOPIFY_STORE_DOMAIN && process.env.SHOPIFY_CLIENT_ID),
         nbe: !!(process.env.NBE_API_BASE && process.env.NBE_API_KEY),
