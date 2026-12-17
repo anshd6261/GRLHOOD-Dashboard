@@ -197,7 +197,7 @@ async function render(o) {
         out[j] = v0 > 255 ? 255 : v0; out[j + 1] = v1 > 255 ? 255 : v1; out[j + 2] = v2 > 255 ? 255 : v2;
         if (wf && (wf[i] || we[i])) markPx(out, j, wf[i], we[i]);
     }
-    return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : quick ? 70 : 84, effort: quick ? 0 : 2 }).toBuffer();
+    return sharp(out, { raw: { width: W, height: H, channels: 3 } }).webp({ quality: card ? 78 : quick ? 74 : 92, effort: quick ? 0 : 3, smartSubsample: !quick }).toBuffer();
 }
 
 /* what the page needs to move the picture with a finger: sizes and pan scale only */
