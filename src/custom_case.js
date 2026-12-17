@@ -301,7 +301,7 @@ function mountCustomCase(app) {
             const v = await require('./shipping').serviceability(req.query.pin);
             res.set('Cache-Control', 'public, max-age=600, s-maxage=21600');
             res.json(v);
-        } catch (e) { res.status(502).json({ ok: false, reason: 'error' }); }
+        } catch (e) { console.error('[pincode]', e.response?.status || '', e.message); res.set('Cache-Control', 'no-store'); res.status(502).json({ ok: false, reason: 'error', why: String(e.response?.status || e.message || '').slice(0, 80) }); }
     });
     r.get('/health', h(async () => ({
         shopify: !!(process.env.SHOPIFY_STORE_DOMAIN && process.env.SHOPIFY_CLIENT_ID),
