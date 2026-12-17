@@ -255,6 +255,9 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - Gallery dots: glass pill bottom-right, 16px from the right and bottom; Case Colour drop-up bottom-left above Phone Colour.
 - Model selector shows the Apple logo and the Samsung wordmark instead of the brand word (`GRLLOGO`); other brands keep their names.
 
+- **MagSafe charger** (phones, `grl-media-gallery`, `chgSync`/`chgSnap`/`chgUI`): picking Tough MagSafe slides a charger (`grl-magsafe-charger.webp`) up onto the first photo at 12 fps (`steps(72)`, 6 s), magnet snap + haptic + `grl-chg-chime.mp3` (gain .16), an oval blurry grainy charging ring on the photo's left edge with "82%" in GRL Wide (main colour, faint accent mix), ring round the puck in the accent colour; it always finishes, taps during it are ignored, and it replays on the next MagSafe pick.
+- **Add to bag**: label "Add to bag" in `GRL Wide Light` (`grl-atc-x400.woff2`), tote icon left of it, both centred, faint 3D logo behind; on add the label rolls to a centred "Added". Offer card under it is neutral grey (`#f3f3f5`), glow from the colour engine.
+
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Snap, Clear. **Glass ("Gloss") is not shown in any case-type switcher** (setting `v4_enabled` off in `templates/collection.json`, CSS hide in `main-collection`, removed from the sole-page lists in `grl-aesthetic-collection`).
 - Collections are single-select. No collection pills row in the toolbar.
