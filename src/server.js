@@ -1238,6 +1238,17 @@ app.get('/api/seo/bing/quota', async (req, res) => {
     }
 });
 
+// Storefront Bestsellers / Most relevant lists, refreshed weekly (vercel.json cron, Mondays)
+app.all('/api/cron/bestsellers', async (req, res) => {
+    try {
+        const out = await require('./bestsellers').refreshBestsellers({ dryRun: req.query.dry === '1' });
+        res.json({ success: true, data: out });
+    } catch (e) {
+        console.error('[bestsellers]', e.message);
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
 // SEO: One-click bulk fix all products + collections + Bing submission
 // Supports POST (dashboard button) and GET (Vercel cron)
 app.all('/api/seo/fix-all', async (req, res) => {
