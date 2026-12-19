@@ -74,6 +74,11 @@ function sameText(a, b) {
     const y = nodeCrypto.createHash('sha256').update(String(b || '')).digest();
     return nodeCrypto.timingSafeEqual(x, y) && String(a || '') === String(b || '');
 }
+/* The old dashboard is closed: every login is refused and old sessions stop working.
+   Akaal HQ replaces it. Set LOGINS_OFF=0 in Vercel to open it again. The storefront's
+   Case Designer server, the delivery estimate and the scheduled jobs keep running. */
+const LOGINS_OFF = String(process.env.LOGINS_OFF || '1') !== '0';
+const CLOSED_MSG = 'This dashboard is closed. Please use Akaal HQ.';
 const OPEN_API = new Set(['/api/login', '/api/logout', '/api/status', '/api/my-ip', '/api/consultation/submit']);
 const NDR_OK = /^\/api\/(ndr\/|status$|shipping\/track|rapidshyp\/track|logout$)/;
 app.use('/api', (req, res, next) => {
@@ -85,6 +90,7 @@ app.use('/api', (req, res, next) => {
     if (/^\/api\/cron\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
     /* Vercel's weekly cron */
     if (/^\/api\/seo\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
+    if (LOGINS_OFF) return res.status(403).json({ success: false, error: CLOSED_MSG });
     const s = readSession(req);
     if (!s) return res.status(401).json({ success: false, error: 'Please sign in again.' });
     if ((s.r === 'ndr' || s.r === 'ndr-agent') && !NDR_OK.test(p)) return res.status(403).json({ success: false, error: 'Not allowed for this login.' });
@@ -195,6 +201,7 @@ function supplierLoginOk(username, password) {
 }
 
 app.post('/api/login', async (req, res) => {
+    if (LOGINS_OFF) return res.status(403).json({ success: false, error: CLOSED_MSG });
     let { username, password } = req.body;
     username = (username || '').trim();
     password = (password || '').trim();
