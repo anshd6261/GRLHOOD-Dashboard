@@ -213,6 +213,18 @@ function mountCustomCase(app) {
     const r = express.Router();
     const hits = new Map();
 
+    /* only the store may use the Designer server: a call must come from a grlhood.in page
+       (Origin on fetches, Referer on pictures); anything else gets a plain 403 */
+    const STORE_HOSTS = /^https:\/\/((www\.)?grlhood\.in|grlhood-3\.myshopify\.com)(\/|$)/i;
+    r.use((req, res, next) => {
+        const o = String(req.headers.origin || ''), ref = String(req.headers.referer || '');
+        const okOrigin = o ? STORE_HOSTS.test(o) : STORE_HOSTS.test(ref);
+        if (!okOrigin && !isOwner(req)) return res.status(403).json({ ok: false });
+        if (o) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); }
+        res.setHeader('X-Robots-Tag', 'noindex');
+        next();
+    });
+
     const h = (fn) => async (req, res) => {
         try { res.json(Object.assign({ ok: true }, await fn(req, res))); }
         catch (e) {

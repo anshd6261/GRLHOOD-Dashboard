@@ -6,6 +6,7 @@ const { graphqlRequest } = require('./shopify');
 
 const STORE = process.env.STOREFRONT_URL || 'https://www.grlhood.in';
 const UA = { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (GRLHOOD site check)' };
+const FROM_STORE = { Referer: STORE + '/products/custom-grl-case', Origin: STORE };
 let last = null;
 
 const timed = async (name, group, fn) => {
@@ -44,20 +45,20 @@ async function runChecks() {
         timed('Case Designer page', 'Case Designer', async () => { const { page: r, base } = await d; if (r.ok && !r.warn && !base) return { ok: false, detail: 'Page has no Designer server address' }; return { ...r, detail: base ? 'Server: ' + base.replace('https://', '') : r.detail }; }),
         timed('Designer server', 'Case Designer', async () => {
             const { base } = await d; if (!base) return { ok: true, warn: true, detail: 'Server address not read' };
-            const r = await axios.get(base + '/api/custom/views', { timeout: 20000 });
+            const r = await axios.get(base + '/api/custom/views', { headers: FROM_STORE, timeout: 20000 });
             const n = Object.keys((r.data && r.data.views) || {}).length;
             return n ? { detail: n + ' case views ready' } : { ok: false, detail: 'No views returned' };
         }),
         timed('Designer preview picture', 'Case Designer', async () => {
             const { base } = await d; if (!base) return { ok: true, warn: true, detail: 'Server address not read' };
-            const v = await axios.get(base + '/api/custom/views', { timeout: 20000 });
+            const v = await axios.get(base + '/api/custom/views', { headers: FROM_STORE, timeout: 20000 });
             const lv = (((v.data || {}).views || {})['201'] || {}).lv || 'x';
-            const r = await axios.get(base + '/api/custom/light?k=201&c=0&v=' + lv, { timeout: 20000, responseType: 'arraybuffer' });
+            const r = await axios.get(base + '/api/custom/light?k=201&c=0&v=' + lv, { headers: FROM_STORE, timeout: 20000, responseType: 'arraybuffer' });
             return r.data.byteLength > 2000 ? { detail: Math.round(r.data.byteLength / 1024) + ' KB picture' } : { ok: false, detail: 'Empty picture' };
         }),
         timed('Delivery estimate', 'Case Designer', async () => {
             const { base } = await d; if (!base) return { ok: true, warn: true, detail: 'Server address not read' };
-            const r = await axios.get(base + '/api/custom/pincode?pin=560001', { timeout: 25000, validateStatus: () => true });
+            const r = await axios.get(base + '/api/custom/pincode?pin=560001', { headers: FROM_STORE, timeout: 25000, validateStatus: () => true });
             if (r.data && r.data.ok) return { detail: 'Shiprocket: Bengaluru ' + (r.data.minDays || '?') + '-' + (r.data.maxDays || '?') + ' days' };
             return { ok: true, warn: true, detail: 'Shiprocket check failed, the page falls back to the old estimate' };
         }),
