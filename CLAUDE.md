@@ -258,6 +258,13 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - **MagSafe charger** (phones, `grl-media-gallery`, `chgSync`/`chgSnap`/`chgUI`): every Tough MagSafe pick slides the charger (`grl-magsafe-charger.webp`) straight up onto the first photo (smooth, 6 s), magnet snap + haptic + `grl-chg-chime.mp3` (gain .16); a soft grey blurred ring (SVG feGaussianBlur, works in Safari) with a grey percentage in GRL Wide rides on the charger's white face and counts to 82%. It always finishes once started; leaving MagSafe before it starts cancels it.
 - **Add to bag**: label "Add to bag" in `GRL Wide Light` (`grl-atc-x400.woff2`), tote icon left of it, both centred, faint 3D logo behind; on add the label rolls to a centred "Added". Offer card under it is neutral grey (`#f3f3f5`), glow from the colour engine.
 
+### Phones, Glass Case and the live theme (Dec 19, 2026)
+- **Live theme is now 213071691964** ("BACKUP REFV3 before checkout button (Claude) 17/12"); the old Hyperspeed theme 156846784700 is unpublished. Others edit the live theme too: always fetch a file fresh before changing it.
+- **Phone lists follow NBE** (`/api/external/stock-status/`, categories Premium Tough Case = Tough + MagSafe, Premium Hard Case = Snap, Premium Clear Case, Glass Case). Every NBE model is sold even when out of stock. The lists live as `grlTT`/`grlSN`/`siliconeData`/`glassData` in `snippets/grlhood-model-selector.liquid` and as `NBE` in `assets/grl-quick-add.js`, `snippets/grl-model-bar.liquid` and `snippets/grl-qa-sheet.liquid`; rebuild all four from the NBE lists together. iPhone 18 Pro / 18 Pro Max / Duo are always added for Apple. Foldable glass parts (top/bottom/front/back) are left out.
+- **Glass Case card** is back on every product page, right after Tough MagSafe (card photo `custom.grl_vc.g`, rendered like the others from the Dropbox Glass card photo). With 4 cards the row scrolls sideways (`grl-vg-scroll`): about 3.4 cards show, soft edge fades follow the scroll. Collection-page switchers still hide Glass.
+- **Phone picker hint** (Tough, MagSafe, Snap): "Don't see your phone? Most Android phones come in Glass Case" with a Switch button that picks Glass and reloads the list (`#grlGlassHint`).
+- **Case Designer**: Tough ₹999 (Duo ₹1,499); Glass Case ₹599 is shown again, right after Tough, using the Designer's own Glass views (1xx).
+
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Snap, Clear. **Glass ("Gloss") is not shown in any case-type switcher** (setting `v4_enabled` off in `templates/collection.json`, CSS hide in `main-collection`, removed from the sole-page lists in `grl-aesthetic-collection`).
 - Collections are single-select. No collection pills row in the toolbar.
