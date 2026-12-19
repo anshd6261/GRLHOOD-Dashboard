@@ -597,7 +597,48 @@ const getRemittanceRows = async (days = 45) => {
     return rows;
 };
 
+
+/* ---------- Pincode check for the storefront (product page delivery estimate) ---------- */
+let _pickupPin = null, _pickupAt = 0;
+const pickupPin = async () => {
+    if (_pickupPin && Date.now() - _pickupAt < 12 * 3600 * 1000) return _pickupPin;
+    if (process.env.SHIPROCKET_PICKUP_PIN) return (_pickupPin = String(process.env.SHIPROCKET_PICKUP_PIN).trim());
+    const d = await call('get', '/settings/company/pickup');
+    const list = d?.data?.shipping_address || [];
+    const p = list.find((a) => a.is_primary_location) || list[0];
+    if (!p?.pin_code) throw new Error('No Shiprocket pickup location');
+    _pickupPin = String(p.pin_code); _pickupAt = Date.now();
+    return _pickupPin;
+};
+const _svc = new Map();
+/** Can Shiprocket deliver to this pincode? Returns {ok, city, state, cod, minDays, maxDays}. */
+const serviceability = async (pin) => {
+    pin = String(pin || '').replace(/\D/g, '');
+    if (pin.length !== 6) return { ok: false, reason: 'bad_pin' };
+    const hit = _svc.get(pin);
+    if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.v;
+    const from = await pickupPin();
+    const ask = async (cod) => {
+        try {
+            const d = await call('get', '/courier/serviceability/', { params: { pickup_postcode: from, delivery_postcode: pin, weight: 0.2, cod: cod ? 1 : 0 }, timeout: 20000 });
+            return d?.data?.available_courier_companies || [];
+        } catch (e) { if (e.response?.status === 404) return []; throw e; }
+    };
+    let list = await ask(true), cod = list.some((c) => Number(c.cod) === 1);
+    if (!list.length) list = await ask(false);
+    let v;
+    if (!list.length) v = { ok: false, reason: 'not_serviceable' };
+    else {
+        const days = list.map((c) => parseInt(c.estimated_delivery_days, 10)).filter((n) => n > 0).sort((a, b) => a - b);
+        const c0 = list[0];
+        v = { ok: true, city: c0.city || '', state: c0.state || '', cod, minDays: days[0] || null, maxDays: days.length ? days[Math.min(days.length - 1, Math.floor(days.length / 2))] : null };
+    }
+    _svc.set(pin, { at: Date.now(), v });
+    return v;
+};
+
 module.exports = {
+    serviceability,
     isConfigured,
     isCOD,
     clean,

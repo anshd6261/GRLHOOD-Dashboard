@@ -12,7 +12,10 @@
             "src": "src/server.js",
             "use": "@vercel/node",
             "config": {
-                "maxDuration": 60
+                "maxDuration": 60,
+                "includeFiles": [
+                    "src/cc_assets/**"
+                ]
             }
         }
     ],
@@ -30,9 +33,20 @@
         {
             "path": "/api/seo/fix-all",
             "schedule": "0 3 * * 1"
+        },
+        {
+            "path": "/api/cron/bestsellers",
+            "schedule": "30 0 * * 1"
+        },
+        {
+            "path": "/api/cron/health",
+            "schedule": "30 2 * * *"
         }
     ],
     "env": {
         "NODE_ENV": "production"
-    }
+    },
+    "regions": [
+        "bom1"
+    ]
 }

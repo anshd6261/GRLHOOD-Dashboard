@@ -79,6 +79,10 @@ const NDR_OK = /^\/api\/(ndr\/|status$|shipping\/track|rapidshyp\/track|logout$)
 app.use('/api', (req, res, next) => {
     const p = (req.originalUrl || '').split('?')[0].replace(/\/+$/, '') || '/';
     if (req.method === 'OPTIONS' || OPEN_API.has(p)) return next();
+    /* the storefront's Case Designer and delivery estimate (called from grlhood.in, no dashboard login) */
+    if (/^\/api\/custom\//.test(p)) return next();
+    /* Vercel's scheduled jobs: weekly bestseller lists, daily site check */
+    if (/^\/api\/cron\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
     /* Vercel's weekly cron */
     if (/^\/api\/seo\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
     const s = readSession(req);
@@ -95,6 +99,37 @@ function startSession(res, role, user) {
 app.post('/api/logout', (req, res) => {
     res.setHeader('Set-Cookie', 'grl_s=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
     res.json({ success: true });
+});
+
+// Custom GRL(r) Case Designer: what the storefront designer talks to (/api/custom)
+require('./custom_case').mountCustomCase(app);
+
+// Site health: store, Case Designer and services (dashboard tab + daily check that emails on failure)
+app.get('/api/health/site', async (req, res) => {
+    try {
+        const h = require('./site_health');
+        const r = req.query.cached === '1' && h.lastResult() ? h.lastResult() : await h.runChecks();
+        res.json({ success: true, data: r });
+    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+app.get('/api/cron/health', async (req, res) => {
+    try {
+        const h = require('./site_health');
+        const r = await h.runChecks();
+        const mailed = await h.alertIfDown(r).catch((e) => { console.error('[health] mail', e.message); return false; });
+        res.json({ success: true, ok: r.ok, mailed, failing: r.checks.filter((c) => !c.ok).map((c) => c.name) });
+    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+// Storefront Bestsellers / Most relevant lists, refreshed weekly (vercel.json cron, Mondays)
+app.all('/api/cron/bestsellers', async (req, res) => {
+    try {
+        const out = await require('./bestsellers').refreshBestsellers({ dryRun: req.query.dry === '1' });
+        res.json({ success: true, data: out });
+    } catch (e) {
+        console.error('[bestsellers]', e.message);
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 // 1. Status Check

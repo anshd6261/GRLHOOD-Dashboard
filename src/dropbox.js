@@ -43,7 +43,7 @@ const uploadFile = async (token, filePath, contents) => {
                     mode: 'overwrite',
                     autorename: false,
                     mute: false
-                })
+                }).replace(/[\u007f-\uffff]/g, (c) => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4))
             },
             maxContentLength: Infinity,
             maxBodyLength: Infinity
