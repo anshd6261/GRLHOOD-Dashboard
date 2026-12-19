@@ -87,7 +87,7 @@ async function runChecks() {
             return r && r.success !== false ? { detail: 'Wallet ₹' + (r.balance != null ? r.balance : '?') } : { ok: false, detail: (r && r.message) || 'Login failed' };
         }),
         timed('NBE supplier portal', 'Services', async () => {
-            const base = (process.env.NBE_API_BASE || 'https://5060265239-api.nextbige.com').trim().replace(/\/$/, '');
+            const base = (process.env.NBE_API_BASE || 'https://5060265239-api.nextbige.com').trim().replace(/\/+$/, '').replace(/\/api(\/external)?$/, '');
             const r = await axios.get(base + '/api/external/stock-status/categories/', { headers: { 'X-Customer-Api-Key': (process.env.NBE_API_KEY || '').trim(), 'User-Agent': UA['User-Agent'], Accept: 'application/json' }, timeout: 20000 });
             const n = ((r.data && (r.data.categories || r.data.results)) || (Array.isArray(r.data) ? r.data : [])).length; return { detail: n + ' stock categories' };
         }),
