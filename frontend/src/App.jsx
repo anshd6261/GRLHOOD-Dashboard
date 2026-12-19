@@ -7,7 +7,7 @@ import {
   UploadCloud, ChevronDown, ChevronUp, Box, MessageSquare,
   Trash2, ExternalLink, Calendar, CheckSquare,
   AlertTriangle, Edit3, X, Settings, LayoutDashboard, ClipboardCheck,
-  TrendingUp, Phone, XOctagon, Truck, FileText, LogOut, History, Sun, Moon, Activity
+  TrendingUp, Phone, XOctagon, Truck, FileText, LogOut, History, Sun, Moon, Activity, Megaphone
 } from 'lucide-react';
 import { useTheme } from './useTheme';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -23,6 +23,7 @@ import SEODashboard from './pages/SEODashboard';
 import FulfillmentHistory from './pages/FulfillmentHistory';
 import NDRDashboard from './pages/NDRDashboard';
 import SiteHealth from './pages/SiteHealth';
+import Ads from './pages/Ads';
 import LiquidDock from './components/LiquidDock';
 
 /* Sticky centered logo that shrinks on scroll, over an iPhone-notch style
@@ -682,6 +683,7 @@ function App() {
     { id: 'history', label: 'History', icon: History },
     { id: 'finance', label: 'Finance', icon: TrendingUp },
     { id: 'seo', label: 'SEO', icon: Search },
+    { id: 'ads', label: 'Ads', icon: Megaphone },
     { id: 'health', label: 'Site', icon: Activity },
   ];
 
@@ -1266,6 +1268,12 @@ function App() {
             {activeTab === 'seo' && (
               <motion.div key="seo" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
                 <SEODashboard />
+              </motion.div>
+            )}
+
+            {activeTab === 'ads' && (
+              <motion.div key="ads" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+                <Ads />
               </motion.div>
             )}
 

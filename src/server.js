@@ -105,6 +105,15 @@ app.post('/api/logout', (req, res) => {
 require('./custom_case').mountCustomCase(app);
 
 // Site health: store, Case Designer and services (dashboard tab + daily check that emails on failure)
+app.get('/api/ads/meta', async (req, res) => {
+    try {
+        const { graphqlRequest } = require('./shopify');
+        const r = await graphqlRequest(`{ shop { metafield(namespace:"custom", key:"grl_ads"){ value updatedAt } } }`);
+        const mf = r && (r.shop || (r.data && r.data.shop) || {}).metafield;
+        if (!mf) return res.json({ success: true, data: null });
+        res.json({ success: true, data: JSON.parse(mf.value) });
+    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
 app.get('/api/health/site', async (req, res) => {
     try {
         const h = require('./site_health');

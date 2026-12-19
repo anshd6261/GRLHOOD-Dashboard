@@ -74,6 +74,13 @@ async function runChecks() {
             if (age > 8) return { ok: true, warn: true, detail: 'Not refreshed for ' + Math.round(age) + ' days' };
             return { detail: 'Week ' + (v.w || '?') + ', ' + (v.d7 || []).length + ' sold in 7 days' };
         }),
+        timed('Meta ad numbers', 'Services', async () => {
+            const r = await graphqlRequest(`{ shop { metafield(namespace:"custom", key:"grl_ads"){ value } } }`);
+            const v = JSON.parse((r.shop.metafield || {}).value || '{}');
+            const age = v.updated ? (Date.now() - Date.parse(v.updated)) / 864e5 : 99;
+            if (age > 2) return { ok: true, warn: true, detail: 'Daily pull has not run for ' + Math.round(age) + ' days' };
+            return { detail: 'Updated ' + Math.round(age * 24) + ' h ago, ' + (v.days || []).length + ' days on file' };
+        }),
         timed('Shiprocket', 'Services', async () => {
             const s = require('./shipping');
             const r = await s.getWalletBalance();
