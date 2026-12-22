@@ -222,7 +222,9 @@ function mountCustomCase(app) {
         const named = o && o !== 'null' ? o : ref;
         const okOrigin = !named || STORE_HOSTS.test(named);
         if (!okOrigin && !isOwner(req)) return res.status(403).json({ ok: false });
-        if (o) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); }
+        /* the same answer for every caller: the CDN keeps one copy per URL (a year for /light),
+           so an echoed origin could be handed to the other store address and blocked by the browser */
+        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('X-Robots-Tag', 'noindex');
         next();
     });
