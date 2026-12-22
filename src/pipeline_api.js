@@ -203,9 +203,42 @@ async function highestSku() {
     }
     return mx;
 }
+/* Every SKU on every product, read page by page (Shopify's search can miss a SKU
+   that changed recently, which is how C2011 once got Prowl's 9848). */
+async function allSkus() {
+    const map = new Map(); let cur = null;
+    for (let pages = 0; pages < 60; pages++) {
+        const d = await gql(`query($c:String){ productVariants(first:250, after:$c){ pageInfo{ hasNextPage endCursor } nodes{ sku product{ id } } } }`, { c: cur });
+        d.productVariants.nodes.forEach((n) => { if (n.sku) { const k = n.sku.trim(); if (!map.has(k)) map.set(k, new Set()); map.get(k).add(n.product.id); } });
+        if (!d.productVariants.pageInfo.hasNextPage) break;
+        cur = d.productVariants.pageInfo.endCursor;
+    }
+    return map;
+}
+/* Design names on the NBE portal (a design there is printed under that number). */
+async function nbeNames() {
+    const base = (process.env.NBE_API_BASE || '').trim().replace(/\/+$/, '').replace(/\/api\/external$/, '');
+    const key = (process.env.NBE_API_KEY || '').trim();
+    if (!base || !key) return null;
+    try {
+        const names = new Set(); let url = base + '/api/external/vendor-images/';
+        for (let i = 0; url && i < 20; i++) {
+            const r = await axios.get(url, { headers: { 'X-Customer-Api-Key': key }, timeout: 20000 });
+            (r.data.results || []).forEach((x) => names.add(String(x.name).trim()));
+            url = r.data.next;
+        }
+        return names;
+    } catch (e) { return null; }   /* NBE down: the store check still runs */
+}
 async function skuTaken(sku, productId) {
+    sku = String(sku);
     const d = await gql(`query($q:String){ productVariants(first:5, query:$q){ nodes{ sku product{ id } } } }`, { q: 'sku:' + sku });
-    return d.productVariants.nodes.some((n) => n.sku === String(sku) && (!productId || n.product.id !== productId));
+    if (d.productVariants.nodes.some((n) => n.sku === sku && (!productId || n.product.id !== productId))) return true;
+    const owners = (await allSkus()).get(sku);
+    if (owners && [...owners].some((id) => id !== productId)) return true;
+    if (owners && productId && owners.has(productId)) return false;   /* this product's own SKU, already on NBE from its first publish */
+    const nbe = await nbeNames();
+    return !!(nbe && nbe.has(sku));
 }
 async function nextSku(productId) {
     let last;
