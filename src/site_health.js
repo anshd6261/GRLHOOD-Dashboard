@@ -1,6 +1,7 @@
 // Site health: is the store, the Case Designer and everything behind them working?
-// Used by the dashboard's Site health tab (GET /api/health/site) and a daily check
-// (GET /api/cron/health, vercel.json cron) that emails when something is down.
+// Used by the dashboard's Site health tab and AKAAL HQ (GET /api/health/site, /api/health/events),
+// and by a check every 10 minutes (GET /api/cron/health, GitHub Actions + Vercel cron) that emails
+// when something breaks and when it recovers.
 const axios = require('axios');
 const { graphqlRequest } = require('./shopify');
 
@@ -43,17 +44,26 @@ async function runChecks() {
         timed('Product page', 'Store', async () => { const r = await page('/products/swag'); if (r.ok && !r.warn && !/grl-variant-label/.test(r.html)) return { ok: false, detail: 'Case-type cards missing' }; return r; }),
         timed('All Products', 'Store', async () => { const r = await page('/collections/all'); if (r.ok && !r.warn && !/data-product-id/.test(r.html)) return { ok: false, detail: 'No products on the page' }; return r; }),
         timed('Case Designer page', 'Case Designer', async () => { const { page: r, base } = await d; if (r.ok && !r.warn && !base) return { ok: false, detail: 'Page has no Designer server address' }; return { ...r, detail: base ? 'Server: ' + base.replace('https://', '') : r.detail }; }),
-        timed('Designer server', 'Case Designer', async () => {
-            const { base } = await d; if (!base) return { ok: true, warn: true, detail: 'Server address not read' };
-            const r = await axios.get(base + '/api/custom/views', { headers: FROM_STORE, timeout: 20000 });
-            const n = Object.keys((r.data && r.data.views) || {}).length;
-            return n ? { detail: n + ' case views ready' } : { ok: false, detail: 'No views returned' };
-        }),
+        ...[['from www.grlhood.in', { Referer: 'https://www.grlhood.in/products/custom-grl-case', Origin: 'https://www.grlhood.in' }],
+            ['from grlhood.in', { Referer: 'https://grlhood.in/products/custom-grl-case', Origin: 'https://grlhood.in' }],
+            ['with no page named (Instagram, privacy settings)', {}]].map(([how, hd]) =>
+            timed('Designer server ' + how, 'Case Designer', async () => {
+                const { base } = await d; if (!base) return { ok: true, warn: true, detail: 'Server address not read' };
+                const t0 = Date.now();
+                const r = await axios.get(base + '/api/custom/views?hc=' + Date.now(), { headers: hd, timeout: 20000, validateStatus: () => true });
+                const ms = Date.now() - t0;
+                if (r.status !== 200) return { ok: false, detail: 'Refused: HTTP ' + r.status };
+                if (r.headers['access-control-allow-origin'] !== '*') return { ok: false, detail: 'Browser would block it (CORS header ' + (r.headers['access-control-allow-origin'] || 'missing') + ')' };
+                const n = Object.keys((r.data && r.data.views) || {}).length;
+                if (!n) return { ok: false, detail: 'No views returned' };
+                return ms > 5000 ? { ok: true, warn: true, detail: 'Slow: ' + ms + ' ms' } : { detail: n + ' case views, ' + ms + ' ms' };
+            })),
         timed('Designer preview picture', 'Case Designer', async () => {
             const { base } = await d; if (!base) return { ok: true, warn: true, detail: 'Server address not read' };
             const v = await axios.get(base + '/api/custom/views', { headers: FROM_STORE, timeout: 20000 });
             const lv = (((v.data || {}).views || {})['201'] || {}).lv || 'x';
             const r = await axios.get(base + '/api/custom/light?k=201&c=0&v=' + lv, { headers: FROM_STORE, timeout: 20000, responseType: 'arraybuffer' });
+            if (r.headers['access-control-allow-origin'] !== '*') return { ok: false, detail: 'Cached picture would be blocked (CORS header ' + (r.headers['access-control-allow-origin'] || 'missing') + ')' };
             return r.data.byteLength > 2000 ? { detail: Math.round(r.data.byteLength / 1024) + ' KB picture' } : { ok: false, detail: 'Empty picture' };
         }),
         timed('Delivery estimate', 'Case Designer', async () => {
@@ -61,6 +71,17 @@ async function runChecks() {
             const r = await axios.get(base + '/api/custom/pincode?pin=560001', { headers: FROM_STORE, timeout: 25000, validateStatus: () => true });
             if (r.data && r.data.ok) return { detail: 'Shiprocket: Bengaluru ' + (r.data.minDays || '?') + '-' + (r.data.maxDays || '?') + ' days' };
             return { ok: true, warn: true, detail: 'Shiprocket check failed, the page falls back to the old estimate' };
+        }),
+        timed('Shopper errors (24 h)', 'Case Designer', async () => {
+            const ev = (await require('./health_events').list()).filter((e) => e.kind === 'shopper' && Date.now() - Date.parse(e.at) < 864e5);
+            if (!ev.length) return { detail: 'None reported' };
+            const last = ev[ev.length - 1];
+            return { ok: ev.length < 5, warn: true, detail: ev.length + ' reported, latest ' + last.at.slice(11, 16) + ' UTC: ' + last.path + ' ' + (last.status ? 'HTTP ' + last.status : last.what) };
+        }),
+        timed('Refused calls (24 h)', 'Case Designer', async () => {
+            const ev = (await require('./health_events').list()).filter((e) => e.kind === 'refused' && Date.now() - Date.parse(e.at) < 864e5);
+            if (!ev.length) return { detail: 'None' };
+            return { ok: true, warn: true, detail: 'From ' + [...new Set(ev.map((e) => e.from.replace(/^https?:\/\/([^/]+).*$/, '$1')))].slice(0, 4).join(', ') };
         }),
         timed('Shopify', 'Services', async () => {
             const r = await graphqlRequest(`{ shop { name } themes(first:1, roles:[MAIN]){ nodes{ name updatedAt } } }`);
@@ -98,17 +119,24 @@ async function runChecks() {
 }
 
 async function alertIfDown(result) {
+    const he = require('./health_events');
     const bad = result.checks.filter((c) => !c.ok);
-    if (!bad.length || !process.env.GMAIL_APP_PASSWORD) return false;
-    const nodemailer = require('nodemailer');
-    const t = nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD } });
-    const rows = bad.map((c) => `<li><b>${c.name}</b> (${c.group}): ${c.detail}</li>`).join('');
-    await t.sendMail({
-        from: process.env.GMAIL_USER, to: process.env.ALERT_EMAIL || process.env.GMAIL_USER,
-        subject: `[GRLHOOD] ${bad.length} site check${bad.length > 1 ? 's' : ''} failing: ${bad.map((c) => c.name).join(', ')}`,
-        html: `<p>The daily site check found a problem:</p><ul>${rows}</ul><p>Open the dashboard's Site health tab for details.</p>`,
-    });
-    return true;
+    const key = bad.map((c) => c.name).sort().join('|');
+    const st = (await he.readMf('grl_health_state').catch(() => null)) || {};
+    const changed = key !== (st.failing || '');
+    const due = bad.length && Date.now() - (st.mailedAt || 0) > 6 * 3600e3;
+    st.failing = key; st.checkedAt = Date.now();
+    let mailed = false;
+    if (changed || due) {
+        const rows = bad.map((c) => `<li><b>${c.name}</b> (${c.group}): ${c.detail}</li>`).join('');
+        mailed = bad.length
+            ? await he.mail(`[GRLHOOD] ${bad.length} site check${bad.length > 1 ? 's' : ''} failing: ${bad.map((c) => c.name).join(', ')}`,
+                `<p>The site check found a problem:</p><ul>${rows}</ul><p>Open Site health in the dashboard or AKAAL HQ for details.</p>`)
+            : await he.mail('[GRLHOOD] Site checks are all passing again', '<p>Everything that was failing works again.</p>');
+        if (mailed) st.mailedAt = Date.now();
+    }
+    await he.writeMf('grl_health_state', st).catch(() => {});
+    return mailed;
 }
 
 module.exports = { runChecks, alertIfDown, lastResult: () => last };

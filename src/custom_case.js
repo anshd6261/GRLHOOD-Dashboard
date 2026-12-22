@@ -212,6 +212,7 @@ function isOwner(req) {
 function mountCustomCase(app) {
     const r = express.Router();
     const hits = new Map();
+    const refusedAt = new Map(), reportHits = new Map();
 
     /* other websites may not use the Designer server: a call that names another site
        (Origin on fetches, Referer on pictures) gets a plain 403. A call that names no page
@@ -221,7 +222,18 @@ function mountCustomCase(app) {
         const o = String(req.headers.origin || ''), ref = String(req.headers.referer || '');
         const named = o && o !== 'null' ? o : ref;
         const okOrigin = !named || STORE_HOSTS.test(named);
-        if (!okOrigin && !isOwner(req)) return res.status(403).json({ ok: false });
+        if (!okOrigin && !isOwner(req)) {
+            /* every refusal is in the Vercel log; one per site per 10 minutes is kept for the health tab */
+            const site = String(named).slice(0, 80), key = 'refused:' + site.replace(/^https?:\/\/([^/]+).*$/, '$1');
+            console.warn('[designer] refused', req.method, req.path, 'from', site);
+            if (Date.now() - (refusedAt.get(key) || 0) > 600e3) {
+                refusedAt.set(key, Date.now());
+                const he = require('./health_events');
+                he.record({ kind: 'refused', path: req.path, from: site, ua: String(req.headers['user-agent'] || '').slice(0, 120) });
+                return he.flush().finally(() => res.status(403).json({ ok: false }));
+            }
+            return res.status(403).json({ ok: false });
+        }
         /* the same answer for every caller: the CDN keeps one copy per URL (a year for /light),
            so an echoed origin could be handed to the other store address and blocked by the browser */
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -277,6 +289,27 @@ function mountCustomCase(app) {
     /* the live preview, drawn here so the mockup files never reach the browser */
     const ccRender = require('./cc_render');
     const rhits = new Map();
+    /* a shopper's browser reports a Designer call that failed or took too long (navigator.sendBeacon, text/plain) */
+    r.post('/report', express.text({ type: '*/*', limit: '4kb' }), async (req, res) => {
+        const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unknown';
+        const now = Date.now(), seen = (reportHits.get(ip) || []).filter((t) => now - t < 600e3);
+        if (seen.length >= 5) return res.status(204).end();
+        seen.push(now); reportHits.set(ip, seen);
+        let b = {}; try { b = JSON.parse(String(req.body || '{}')); } catch { /* not JSON */ }
+        const he = require('./health_events');
+        const ev = he.record({
+            kind: 'shopper', what: String(b.what || 'error').slice(0, 20), path: String(b.path || '').slice(0, 80),
+            status: Number(b.status) || 0, ms: Math.round(Number(b.ms) || 0), msg: String(b.msg || '').slice(0, 120),
+            page: String(b.page || '').slice(0, 80), ua: String(req.headers['user-agent'] || '').slice(0, 140),
+        });
+        await he.flush();
+        try {
+            if (await he.shouldMail('shopper')) await he.mail('[GRLHOOD] A shopper could not load the Case Designer',
+                `<p>${ev.what === 'slow' ? 'A Designer call took ' + ev.ms + ' ms' : 'A Designer call failed'}: <b>${ev.path}</b> ${ev.status ? 'HTTP ' + ev.status : ''} ${ev.msg}</p><p>Browser: ${ev.ua}</p><p>Open Site health in the dashboard or AKAAL HQ for the full list.</p>`);
+        } catch (e) { console.error('[health] mail', e.message); }
+        res.status(204).end();
+    });
+
     r.get('/views', (req, res) => { res.set('Cache-Control', 'public, max-age=600'); res.json({ ok: true, views: ccRender.VIEWS }); });
     r.get('/mask', (req, res) => {
         const m = ccRender.mask(String(req.query.k || '').slice(0, 3));

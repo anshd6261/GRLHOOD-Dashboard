@@ -88,6 +88,10 @@ app.use('/api', (req, res, next) => {
     if (/^\/api\/custom\//.test(p)) return next();
     /* Vercel's scheduled jobs: weekly bestseller lists, daily site check */
     if (/^\/api\/cron\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
+    /* the site check every 10 minutes (GitHub Actions); it only answers ok / failing names */
+    if (p === '/api/cron/health') return next();
+    /* AKAAL HQ reads Site health with the HEALTH_KEY header */
+    if (/^\/api\/health\//.test(p) && process.env.HEALTH_KEY && sameText(req.headers['x-health-key'], process.env.HEALTH_KEY)) return next();
     /* Vercel's weekly cron */
     if (/^\/api\/seo\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
     if (LOGINS_OFF) return res.status(403).json({ success: false, error: CLOSED_MSG });
@@ -127,9 +131,20 @@ app.get('/api/health/site', async (req, res) => {
         res.json({ success: true, data: r });
     } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
+let healthRunAt = 0;
+app.get('/api/health/events', async (req, res) => {
+    try { res.json({ success: true, data: await require('./health_events').list() }); }
+    catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
 app.get('/api/cron/health', async (req, res) => {
     try {
         const h = require('./site_health');
+        /* anyone may start it, so at most one full run every 4 minutes */
+        if (Date.now() - healthRunAt < 240e3 && h.lastResult()) {
+            const l = h.lastResult();
+            return res.json({ success: true, ok: l.ok, cached: true, failing: l.checks.filter((c) => !c.ok).map((c) => c.name) });
+        }
+        healthRunAt = Date.now();
         const r = await h.runChecks();
         const mailed = await h.alertIfDown(r).catch((e) => { console.error('[health] mail', e.message); return false; });
         res.json({ success: true, ok: r.ok, mailed, failing: r.checks.filter((c) => !c.ok).map((c) => c.name) });
