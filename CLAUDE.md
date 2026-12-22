@@ -219,6 +219,7 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - Fast, simple, no errors: after every change, load the live page (mobile and desktop) and confirm it before reporting.
 - Before reporting, re-read the owner's last messages and check every item was done. Missed items are the main complaint.
 - Never touch the GripPad offer or any discount setup.
+- Never use the phrase "main character" (or "main-character") in any copy: owner finds it overused.
 
 ### Visual rules
 - **Visual aesthetics, spacing and hierarchy matter.** Spacing around an element must be deliberate and equal on matching sides.
