@@ -939,7 +939,7 @@
     await soft('dropbox', async () => {
       if (!status || !status.dropbox) return { skip: true, text: status && status.dropboxLocked ? 'Dropbox stays off until PIPELINE_KEY is set on the server' : 'Dropbox is not set up on the server' };
       const tok = (await api.post('/dropbox/token')).token;
-      const folder = '/PRODUCTS/' + MONTHS[new Date().getMonth()] + '/' + safe(draft.title).toUpperCase();
+      const folder = '/0 AUTOMATIC/PRODUCTS/' + MONTHS[new Date().getMonth()] + '/' + safe(draft.title).toUpperCase();
       const files = res.images.map((i) => ({ name: i.name, blob: i.blob }));
       if (!res.pf && res.done.print != null) { try { res.pf = await drawLock(() => printFiles(T, draft)); } catch (e) { } }
       if (res.pf) files.push({ name: safe(draft.title) + ' ' + res.sku + '.png', blob: res.pf.png }, { name: safe(draft.title) + ' ' + res.sku + '_PRINT.jpg', blob: res.pf.jpg });
