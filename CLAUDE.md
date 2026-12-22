@@ -198,6 +198,15 @@ A website that manages GRLHOOD products without Photoshop being open. Photoshop 
 - The theme no longer holds `grl-cc-*` assets; a backup is in `src/cc_assets/`.
 - Product cards have a tap backup in `grl-cards-v2.liquid`: a short still tap opens the product if the browser dropped the click.
 
+### Case Designer page and site extras (Dec 22, 2026)
+- **Customer designs on the first photo** (`GRLSHOWCASE` in `sections/grl-custom-drop.liquid`, data `{v, box, set}` inline): every 1 s the active slide shows the next of 8 real customer designs (Shopify Files `grlccx-<key>-<sku>.webp`, one per Tough view) inside an editor frame with handles and the tag "Designed by a GRL". The frame only fades (no zoom). Stops once the shopper has their own design or opens the Designer. `GRLPREFETCH` loads the Designer script and first sticker thumbnails when the page is idle.
+- **Info section** under the offer card (block `custom_liquid_ccinfo` in `templates/product.custom-case.json`; the old Description accordion `custom_liquid_Pq3XG7` is disabled): four step cards with 3D scene pictures `grlccinfo2-1-photos / 2-stickers / 3-text / 4-backgrounds.webp` (real Designer screens in a tilted phone, made in the scratchpad `steps/comp.js`), facts row, "Start designing". Phones: sideways row; desktop: 2x2.
+- Designer tool: the middle 60% of any item always drags (small stickers no longer resize instead of moving); Stickers and Backgrounds always open in their tab; only Search / See all opens the tall sheet.
+- Case Designer Tough is ₹899 (Duo ₹1,499 unchanged).
+- Home "Find your aesthetic" scroller: first card is the Case Designer with its Tough/Clear pictures and stop-motion stickers (`GRLIMMCC` in `sections/immersive-collection-scroll.liquid`).
+- Back-to-top button on every page (`snippets/grl-to-top.liquid`, rendered before `</body>`): grey glass circle, bottom right, right edge lined up with the cart icon, shows after 1.5 screens.
+- Designer server health: `src/health_events.js`, `/api/custom/report` (shopper beacons from `GRLWATCH`), `/api/health/site` + `/api/health/events` (header `x-health-key`), `/api/cron/health` pinged every 10 min by `.github/workflows/site-check.yml` on main.
+
 ## GRLHOOD Storefront (grlhood.in Shopify theme) — standing rules from the owner
 These apply to every storefront/theme task. They were given as "remember this from now on".
 
@@ -263,7 +272,7 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - **Phone lists follow NBE** (`/api/external/stock-status/`, categories Premium Tough Case = Tough + MagSafe, Premium Hard Case = Snap, Premium Clear Case, Glass Case). Every NBE model is sold even when out of stock. The lists live as `grlTT`/`grlSN`/`siliconeData`/`glassData` in `snippets/grlhood-model-selector.liquid` and as `NBE` in `assets/grl-quick-add.js`, `snippets/grl-model-bar.liquid` and `snippets/grl-qa-sheet.liquid`; rebuild all four from the NBE lists together. iPhone 18 Pro / 18 Pro Max / Duo are always added for Apple. Foldable glass parts (top/bottom/front/back) are left out.
 - **Glass Case card** is back on every product page, right after Tough MagSafe (card photo `custom.grl_vc.g`, rendered like the others from the Dropbox Glass card photo). With 4 cards the row scrolls sideways (`grl-vg-scroll`): about 3.4 cards show, soft edge fades follow the scroll.
 - **Phone picker hint** (Tough, MagSafe, Snap): "Don't see your phone? Most Android phones come in Glass Case" with a Switch button that picks Glass and reloads the list (`#grlGlassHint`).
-- **Case Designer**: Tough ₹999 (Duo ₹1,499); Glass Case ₹599 is shown again, right after Tough, using the Designer's own Glass views (1xx).
+- **Case Designer**: Tough ₹899 (Duo ₹1,499); Glass Case ₹599 is shown again, right after Tough, using the Designer's own Glass views (1xx).
 
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Glass (₹599, Duo ₹1199), Snap, Clear. **Glass is back in every switcher** (Dec 19, 2026), right after Tough MagSafe: slot `v3` in `templates/collection.json` (Snap moved to `v4`), the `gcs_cases` / `ORDER` lists in `grl-aesthetic-collection`, the free-case sheet's type menu, quick add (label "Glass Case").
