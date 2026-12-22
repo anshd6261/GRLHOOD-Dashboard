@@ -213,12 +213,14 @@ function mountCustomCase(app) {
     const r = express.Router();
     const hits = new Map();
 
-    /* only the store may use the Designer server: a call must come from a grlhood.in page
-       (Origin on fetches, Referer on pictures); anything else gets a plain 403 */
-    const STORE_HOSTS = /^https:\/\/((www\.)?grlhood\.in|grlhood-3\.myshopify\.com)(\/|$)/i;
+    /* other websites may not use the Designer server: a call that names another site
+       (Origin on fetches, Referer on pictures) gets a plain 403. A call that names no page
+       at all is let through, because privacy settings and in-app browsers (Instagram) strip both. */
+    const STORE_HOSTS = /^https:\/\/((www\.)?grlhood\.in|grlhood-3\.myshopify\.com|[a-z0-9-]+\.shopifypreview\.com|admin\.shopify\.com)(\/|$)/i;
     r.use((req, res, next) => {
         const o = String(req.headers.origin || ''), ref = String(req.headers.referer || '');
-        const okOrigin = o ? STORE_HOSTS.test(o) : STORE_HOSTS.test(ref);
+        const named = o && o !== 'null' ? o : ref;
+        const okOrigin = !named || STORE_HOSTS.test(named);
         if (!okOrigin && !isOwner(req)) return res.status(403).json({ ok: false });
         if (o) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); }
         res.setHeader('X-Robots-Tag', 'noindex');
