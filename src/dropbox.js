@@ -129,7 +129,7 @@ const uploadOrderPayload = async (pdfUrl, standardCsvContent, financialCsvConten
     const dateLabel = getFormattedDate(); // e.g. "17th March 2026"
 
     // Path: /ORDERS/March/17th March 2026 Order/
-    const monthPath = `/ORDERS/${monthName}`;
+    const monthPath = `/0 AUTOMATIC/ORDERS/${monthName}`;
     const folderPath = `${monthPath}/${dateLabel} Order`;
     console.log(`[DROPBOX] Target: ${folderPath}`);
 

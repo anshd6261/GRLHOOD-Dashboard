@@ -246,7 +246,7 @@ function mountCustomCase(app) {
         next();
     };
 
-    /* /CUSTOM CASES/December 2026/2026-12-12/GRLC-1234 - iPhone 17 Pro - Double Armoured/ */
+    /* /0 AUTOMATIC/CUSTOM CASES/December 2026/2026-12-12/GRLC-1234 - iPhone 17 Pro - Double Armoured/ */
     async function toDropbox(sku, model, caseType, printBuf, preview, ext) {
         ext = ext || 'jpg';
         if (!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET)) return null;
@@ -255,7 +255,7 @@ function mountCustomCase(app) {
         const day = now.toISOString().slice(0, 10);
         const safe = (x) => String(x || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
         const name = [sku, safe(model), safe(caseType)].filter(Boolean).join(' - ');
-        const dir = '/CUSTOM CASES/' + month + '/' + day + '/' + name;
+        const dir = '/0 AUTOMATIC/CUSTOM CASES/' + month + '/' + day + '/' + name;
         const token = await dropbox.getAccessToken();
         const info = [
             'SKU: ' + sku, 'Phone: ' + (model || '-'), 'Case: ' + (caseType || '-'),

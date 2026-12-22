@@ -79,7 +79,8 @@ try {
 // ── Durable state (actions / notes / awb overrides / WA-sent) in Dropbox ──
 // Vercel serverless /tmp is per-instance and ephemeral, so user state MUST
 // live in external storage to survive across requests/instances.
-const STATE_PATH = '/NDR STATE/state.json';
+const STATE_PATH = '/0 AUTOMATIC/NDR STATE/state.json';
+const OLD_STATE_PATH = '/NDR STATE/state.json'; // before Dec 22, 2026
 let stateLoaded = false;
 let stateDirty = false;
 const loadState = async () => {
@@ -88,10 +89,11 @@ const loadState = async () => {
     try {
         const { getAccessToken } = require('./dropbox');
         const token = await getAccessToken();
-        const r = await require('axios').post('https://content.dropboxapi.com/2/files/download', null, {
-            headers: { Authorization: `Bearer ${token}`, 'Dropbox-API-Arg': JSON.stringify({ path: STATE_PATH }) },
+        const dl = (path) => require('axios').post('https://content.dropboxapi.com/2/files/download', null, {
+            headers: { Authorization: `Bearer ${token}`, 'Dropbox-API-Arg': JSON.stringify({ path }) },
             responseType: 'text', transformResponse: [d => d],
         });
+        const r = await dl(STATE_PATH).catch(() => dl(OLD_STATE_PATH));
         const s = JSON.parse(r.data);
         awbOverrides = { ...s.awbOverrides, ...awbOverrides };
         notesStore = { ...s.notesStore, ...notesStore };
@@ -364,7 +366,7 @@ const takeAction = async ({ awb, action, date, phone, address, remark }) => {
     };
 };
 
-const PROOF_FOLDER = '/NDR PROOFS';
+const PROOF_FOLDER = '/0 AUTOMATIC/NDR PROOFS';
 
 const loadProofIndex = async () => {
     if (proofsLoaded) return;
