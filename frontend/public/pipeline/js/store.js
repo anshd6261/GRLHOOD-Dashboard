@@ -433,6 +433,16 @@
     return (views || []).map((v, i) => [v, i]).sort((a, b) => r(a[0]) - r(b[0]) || a[1] - b[1]).map((x) => x[0]);
   }
   /* engine state for one view */
+  /* The 16 / 17 and 17 Pro / 18 Pro mockups let the print run over the black side buttons.
+     A see-through picture with only the buttons is laid over the finished view (same frame, any size). */
+  const BUTTONS = {};
+  const buttonsReady = Promise.all(['16-17', '17p-18p'].map((g) => new Promise((res) => {
+    const i = new Image();
+    i.onload = () => { BUTTONS[g] = i; res(); };
+    i.onerror = () => res();
+    i.src = 'img/buttons-' + g + '.png';
+  })));
+  const buttonsFor = (view) => (view.kind === 'model' && BUTTONS[view.group]) || null;
   function viewState(T, view, opt) {
     const o = opt || {}, rig = T.rig, tpl = T.tpl;
     const vis = Object.assign({}, view.vis);
@@ -453,7 +463,7 @@
     if (o.bg) rig.bg.layers.forEach((id) => { colors[id] = o.bg; });
     const slots = view.kind === 'model' ? nudgedSlots(T, o.slots || {}) : (o.slots || {});
     /* model mockups get a 24 px bleed so the print reaches the case edge (see bleedCanvas) */
-    return { vis, moved: view.moved || {}, look: view.look || {}, slots, colors, cache: o.cache || null, bleed: view.kind === 'model' ? 24 : 0, emboss: isFirstMagSafe(T, view) ? 'magsafe' : '' };
+    return { vis, moved: view.moved || {}, look: view.look || {}, slots, colors, cache: o.cache || null, bleed: view.kind === 'model' ? 24 : 0, emboss: isFirstMagSafe(T, view) ? 'magsafe' : '', over: buttonsFor(view) };
   }
   /* preview scale: a preview shown cssW px wide is drawn at the screen's pixel density (up to 2x),
      so it is sharp on a Retina screen; never above the mockup's own size */
@@ -793,6 +803,7 @@
     return view.kind === 'model' && view.group ? title + ' [grl-model:' + view.group + ']' : title + ' ' + view.name;
   }
   async function renderViews(T, draft, views, onProgress) {
+    await buttonsReady;
     const s = settings.get(), slots = slotCanvases(T, draft, 1), cache = new Map(), out = [];
     let mi = 0;
     for (let i = 0; i < views.length; i++) {
@@ -996,6 +1007,7 @@
   /* Re-renders model images a product already has and swaps them in place: same
      image id, position, alt text and file name. `items` come from /product/media. */
   async function replaceModelImages(T, product, art, items, on) {
+    await buttonsReady;
     const draft = { title: product.title, art, place: {}, bg: (product.design && product.design.bg) || '', device: (product.design && product.design.device) || '', rev: Math.random() };
     slotKeys(T.rig).forEach((k) => { draft.place[k] = (product.design && product.design.place && product.design.place[k]) || { fit: 'contain', scale: 1 }; });
     const s = settings.get(), slots = slotCanvases(T, draft, 1), cache = new Map(), files = [];

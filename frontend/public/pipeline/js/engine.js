@@ -1021,6 +1021,8 @@
     const out = mk(W, H);
     renderList(tpl.root, out, env);
     if (state.emboss === 'magsafe') embossMagSafe(out, env.stats.slotBoxes, scale);
+    /* finished side buttons for the views whose print runs over them (see buttonsFor in store.js) */
+    if (state.over) { const ox = ctxOf(out); ox.imageSmoothingQuality = 'high'; ox.drawImage(state.over, 0, 0, W, H); }
     out.stats = env.stats;
     return out;
   }
