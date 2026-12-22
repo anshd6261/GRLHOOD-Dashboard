@@ -283,6 +283,12 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - Phone pickers: close cross top right, 20px in a 44px tap area; no Reset button; rows have no hover grey on touch screens.
 - **Case Designer**: Tough ₹899 (Duo ₹1,499); Glass Case ₹599 is shown again, right after Tough, using the Designer's own Glass views (1xx).
 
+### Lifestyle photos (Dec 22, 2026)
+- 126 of the 128 products added in the two weeks before Dec 22 have one styled photo, alt `<Title> phone case, styled photo [grl-model:life]`. The product gallery shows it second, only for Tough and Tough MagSafe (`lifeIds` in `rebuildVisible()`, `snippets/grl-media-gallery.liquid`); every other case type and the cards ignore the `life` group. While a dark one sits under the phone header the search icon turns white (`lifeInk()`, class `grl-life-dark`). Hype has none (its celebrity print is refused by the generator), GRL® Custom has none (no fixed print).
+- Owner's rules for making them: Seedream 5.5 on Higgsfield, silver iPhone 18 Pro, no people, one try per photo (redo only a wrong print, invented logo or broken phone). Fixes are regenerated in Higgsfield, never retouched here; the only step done here is the owner's saved photo look plus compression (WebP 1080x1350, quality 74 or higher, crisp before small). Leather and snake prints get "NO TEXTURE, Subtle Glossy Premium Case." in the prompt; never matte or satin wording, no big glare.
+- Settings are a girl's own things, never office-like, never default pink: one or two items quietly pick up the case's colour, and light and mood follow the case (a dark case gets low light, silver, black). Keep the camera-roll realism lines (hand-shake, fine noise, fingerprints, muted true colour).
+- Photos are swapped in place with `fileUpdate` (same media id, position, alt).
+
 ### Collection pages
 - Case types offered: Tough, Tough MagSafe (₹1399, every case has it), Glass (₹599, Duo ₹1199), Snap, Clear. **Glass is back in every switcher** (Dec 19, 2026), right after Tough MagSafe: slot `v3` in `templates/collection.json` (Snap moved to `v4`), the `gcs_cases` / `ORDER` lists in `grl-aesthetic-collection`, the free-case sheet's type menu, quick add (label "Glass Case").
 - **Tough MagSafe is offered only on the product page** (Dec 21, 2026): it is off in every other case-type switcher (`v2_enabled: false` in `templates/collection.json`, out of `gcs_cases` in `grl-aesthetic-collection`, out of quick-add pills in `assets/grl-quick-add.js`, out of the free-case sheet's type menu).
