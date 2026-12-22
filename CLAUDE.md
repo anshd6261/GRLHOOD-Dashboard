@@ -242,6 +242,7 @@ These apply to every storefront/theme task. They were given as "remember this fr
 - Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
 - Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.
 - `/pages/contact` (the form) is unpublished and 301s to `/policies/contact-information`; old dead collection handles (wild, clear-collection, tough-cases, glass-cases, glaze-collection, amore, belladonna) 301 to the live ones.
+- Pinterest: the website claim tag (`p:domain_verify`) sits at the top of `<head>` in `layout/theme.liquid` (Dec 22, 2026). Keep it, or Pinterest drops the claim.
 - Blog: `BlogPosting` JSON-LD in `snippets/seo-schema.liquid`; article titles end "| GRLHOOD®"; every collection page links its guide (`snippets/grl-coll-journal.liquid`, handle → article map).
 
 
