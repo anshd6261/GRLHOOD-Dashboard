@@ -1,13 +1,7 @@
 # CLAUDE.md - GRLHOOD Dashboard
 
-## How to work (always on; the owner asked for this, Dec 25, 2026)
-Karpathy's four rules, full text in `.claude/skills/karpathy-guidelines/SKILL.md`:
-1. **Think before you code**: say what you assume; if there is a simpler way, say so.
-2. **Keep it simple**: the least code that does what was asked, no extras.
-3. **Touch only what is required**: every changed line traces back to the request; mention other problems, do not fix them unasked.
-4. **Test until the goal is met**: decide how you will check it, then check it before saying done.
-
-The owner wants speed: on small tasks just do it, and ask only when the answer changes what you build.
+## How to work (always on; the owner's choice, his exact file)
+@.claude/skills/karpathy-guidelines/SKILL.md
 
 ## What is this?
 Full-stack Shopify fulfillment automation platform. Orders flow from Shopify → processed with RTO risk scoring → CSV generated → uploaded to NBE portal + Dropbox → shipped via Shiprocket → labels generated.
