@@ -304,8 +304,10 @@ function mountCustomCase(app) {
         });
         await he.flush();
         try {
+            /* the shopper's browser wrote these: plain text in the email, never markup */
+            const t = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
             if (await he.shouldMail('shopper')) await he.mail('[GRLHOOD] A shopper could not load the Case Designer',
-                `<p>${ev.what === 'slow' ? 'A Designer call took ' + ev.ms + ' ms' : 'A Designer call failed'}: <b>${ev.path}</b> ${ev.status ? 'HTTP ' + ev.status : ''} ${ev.msg}</p><p>Browser: ${ev.ua}</p><p>Open Site health in the dashboard or AKAAL HQ for the full list.</p>`);
+                `<p>${ev.what === 'slow' ? 'A Designer call took ' + ev.ms + ' ms' : 'A Designer call failed'}: <b>${t(ev.path)}</b> ${ev.status ? 'HTTP ' + ev.status : ''} ${t(ev.msg)}</p><p>Browser: ${t(ev.ua)}</p><p>Open Site health in the dashboard or AKAAL HQ for the full list.</p>`);
         } catch (e) { console.error('[health] mail', e.message); }
         res.status(204).end();
     });

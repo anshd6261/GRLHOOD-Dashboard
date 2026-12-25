@@ -80,6 +80,9 @@ function sameText(a, b) {
 const LOGINS_OFF = String(process.env.LOGINS_OFF || '1') !== '0';
 const CLOSED_MSG = 'This dashboard is closed. Please use Akaal HQ.';
 const OPEN_API = new Set(['/api/login', '/api/logout', '/api/status', '/api/my-ip', '/api/consultation/submit']);
+/* Vercel's scheduled jobs (vercel.json). Vercel sends CRON_SECRET with each one; a caller's name (User-Agent) proves nothing. */
+const CRON_JOBS = new Set(['/api/seo/fix-all', '/api/cron/bestsellers']);
+const isCron = (req, p) => req.method === 'GET' && CRON_JOBS.has(p) && !!process.env.CRON_SECRET && sameText(req.headers.authorization, 'Bearer ' + process.env.CRON_SECRET);
 const NDR_OK = /^\/api\/(ndr\/|status$|shipping\/track|rapidshyp\/track|logout$)/;
 app.use('/api', (req, res, next) => {
     const p = (req.originalUrl || '').split('?')[0].replace(/\/+$/, '') || '/';
@@ -87,13 +90,11 @@ app.use('/api', (req, res, next) => {
     /* the storefront's Case Designer and delivery estimate (called from grlhood.in, no dashboard login) */
     if (/^\/api\/custom\//.test(p)) return next();
     /* Vercel's scheduled jobs: weekly bestseller lists, daily site check */
-    if (/^\/api\/cron\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
-    /* the site check every 10 minutes (GitHub Actions); it only answers ok / failing names */
+    if (isCron(req, p)) return next();
+    /* the site check every 10 minutes (Vercel cron); it only answers ok / failing names */
     if (p === '/api/cron/health') return next();
     /* AKAAL HQ reads Site health with the HEALTH_KEY header */
     if (/^\/api\/health\//.test(p) && process.env.HEALTH_KEY && sameText(req.headers['x-health-key'], process.env.HEALTH_KEY)) return next();
-    /* Vercel's weekly cron */
-    if (/^\/api\/seo\//.test(p) && /vercel-cron/i.test(String(req.headers['user-agent'] || ''))) return next();
     if (LOGINS_OFF) return res.status(403).json({ success: false, error: CLOSED_MSG });
     const s = readSession(req);
     if (!s) return res.status(401).json({ success: false, error: 'Please sign in again.' });

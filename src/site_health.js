@@ -1,6 +1,6 @@
 // Site health: is the store, the Case Designer and everything behind them working?
 // Used by the dashboard's Site health tab and AKAAL HQ (GET /api/health/site, /api/health/events),
-// and by a check every 10 minutes (GET /api/cron/health, GitHub Actions + Vercel cron) that emails
+// and by a check every 10 minutes (GET /api/cron/health, Vercel cron) that emails
 // when something breaks and when it recovers.
 const axios = require('axios');
 const { graphqlRequest } = require('./shopify');

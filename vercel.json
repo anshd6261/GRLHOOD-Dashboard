@@ -40,7 +40,7 @@
         },
         {
             "path": "/api/cron/health",
-            "schedule": "30 2 * * *"
+            "schedule": "*/10 * * * *"
         }
     ],
     "env": {
