@@ -9,7 +9,7 @@ const { graphqlRequest } = require('./shopify');
 
 const STORE = 'https://www.grlhood.in';
 const TOUGH = /double armou?red/i;
-const SNAP = /snap/i; // "Slim Snap Case": its own catalogue item, shown with the Snap photos only
+const SNAP = /snap/i; // "Slim Snap Case": its own catalogue item, shown with its first Snap photo only (Reels picked the second one)
 const CLEAR = /clear/i; // clear-collection products sell only a "Silicone Clear Case" variant
 const MODEL_ORDER = ['17p-18p']; // Tough Cases show only the iPhone 17 Pro mockup
 // cases kept out of every catalogue ad (owner's pick)
@@ -165,7 +165,7 @@ async function buildFeed() {
         ? `${p.title} Clear Case by GRLHOOD®. Slim, see-through silicone for iPhone.`
         : `${p.title} Tough Case by GRLHOOD®. Shockproof double-layer protection for iPhone.`);
       const snap = p.variants.nodes.find((x) => SNAP.test(x.title));
-      if (snap) item(snap, 'Slim Snap Case', 'snap', variantPhotos(p, snap), `${p.title} Slim Snap Case by GRLHOOD®. Thin, light snap-on case for iPhone.`);
+      if (snap) item(snap, 'Slim Snap Case', 'snap', variantPhotos(p, snap).slice(0, 1), `${p.title} Slim Snap Case by GRLHOOD®. Thin, light snap-on case for iPhone.`);
     }
     if (!r.products.pageInfo.hasNextPage) break;
     cursor = r.products.pageInfo.endCursor;
