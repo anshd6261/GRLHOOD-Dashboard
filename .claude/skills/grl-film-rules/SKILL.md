@@ -26,6 +26,8 @@ Small black GRLHOOD logo (288 px wide), then "Design yours / now on" big (capita
 - Backgrounds are the slowest thing on screen and are already moving when they appear.
 - Nothing is ever parked: a 3 % push, a turn under half a degree and a few px of float on slow sines, under .35 px a frame.
 - Match cuts share one push from rest that builds into the next beat; the case stays locked in place on every cut.
+- Hard cuts are only for full pictures (match cuts, short photo flickers). When the design changes on a case that stays on screen, the new one washes over the old one in about 0.28 s, fastest on the beat.
+- An old title is gone before the next one shows: its exit starts at least 0.2 s before the next title's first word. Look at the frames of every title change.
 - Each move peaks on a real accent of the song. Quiet music means slow glides.
 - Never: bounce, zoom dives, zooming stickers, sticker bursts, pops, jitter, more than 2 or 3 short flickers.
 
