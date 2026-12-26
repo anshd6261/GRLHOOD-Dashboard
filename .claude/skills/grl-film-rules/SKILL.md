@@ -29,6 +29,8 @@ Small black GRLHOOD logo (288 px wide), then "Design yours / now on" big (capita
 - Hard cuts are only for full pictures (match cuts, short photo flickers). When the design changes on a case that stays on screen, the new one washes over the old one in about 0.28 s, fastest on the beat.
 - An old title is gone before the next one shows: its exit starts at least 0.2 s before the next title's first word. Look at the frames of every title change.
 - Each move peaks on a real accent of the song. Quiet music means slow glides.
+- Cut on the music, not on a counted beat: listen for every laugh, word, clap and kick (measure voice, bass and high sounds separately) and give each strong one its own new picture. The first cut lands on the first of them; none is skipped. Then hold the last picture until the drop.
+- The film starts on the voice or the hook, not before it. The first match cuts come within 2 to 4 seconds.
 - Never: bounce, zoom dives, zooming stickers, sticker bursts, pops, jitter, more than 2 or 3 short flickers.
 
 ## Picture and sound
@@ -39,5 +41,5 @@ White backgrounds, a soft light bloom (never on text), fine film grain. One unbr
 
 ## Export and folders
 - Master: 1080x1920, true 60 frames a second (check that no frame is doubled).
-- Instagram copy: 1080x1920, H.264 High, 30 fps made by averaging pairs of frames but never across a cut, about 4 Mbps, AAC 48 kHz, index at the front.
-- Dropbox: `/1 MARKETING/2026/2026-12 GRL Case Studio Films/FINAL/<Type>/<Title>.mp4` and `INSTA/<Type>/<Title> - Insta.mp4`. Old versions move to `/9 ARCHIVE`, nothing is deleted.
+- Instagram copy: 1080x1920, H.264 High, 30 fps made by averaging pairs of frames but never across a cut, about 4 to 7 Mbps, AAC 48 kHz, index at the front, no B-frames (they made the picture start up to two frames after the sound, so every cut felt late). Check the cuts against the sound in this copy, not only in the master.
+- Dropbox: `/1 MARKETING/2026/2026-12 GRL Case Studio Films/FINAL` holds only finished, ready-to-post files in three ad set folders: `1 Make Your Own Case`, `2 Photos, Memories and Gifting`, `3 Meet the Case Studio`, each with `Without Voiceover` and `With Voiceover`. Names: `<Film> - <Opening>.mp4`, voice versions `<Film> - <Opening> - <Slides or Casual> - <Voice>.mp4`. The 60 fps masters sit in `ASSETS/60 fps Masters`. Old versions move to `/9 ARCHIVE`, nothing is deleted.
