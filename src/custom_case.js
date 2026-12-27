@@ -22,6 +22,15 @@ const PER_WINDOW = 25;                /* designs per address per 10 minutes */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* Vercel's own way to finish work after the reply has gone out (what @vercel/functions' waitUntil calls).
+   Returns false where it is missing, so the caller can wait instead. */
+function finishLater(promise) {
+    const ctx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+    if (!ctx || typeof ctx.waitUntil !== 'function') return false;
+    ctx.waitUntil(promise);
+    return true;
+}
+
 /* ---------------------------------------------------------------- helpers */
 function fail(errors, what) {
     if (errors && errors.length) {
@@ -131,7 +140,7 @@ async function putFile(buf, filename, mime) {
         if (n.fileStatus === 'READY' && url) return { id, url };
         if (n.fileStatus === 'FAILED') throw new Error('Shopify could not process the file');
         if (Date.now() - started > 60000) throw new Error('Shopify did not finish the file in time');
-        await sleep(1200);
+        await sleep(Date.now() - started < 6000 ? 300 : 1200);   /* most files are ready within a few seconds */
     }
 }
 
@@ -374,39 +383,47 @@ function mountCustomCase(app) {
         }
         next();
     }, h(async (req) => {
+        const t0 = Date.now();
+        const sharp = require('sharp');
         const print = fromBase64(req.body.print, MAX_PRINT, 'The print file');
-        /* Clear Case: the JPEG arrives with its transparency as a separate grey PNG; join them */
-        if (req.body.printAlpha) {
-            const al = fromBase64(req.body.printAlpha, 3 * 1024 * 1024, 'The print transparency');
-            print.buf = await require('./cc_render').joinAlpha(print.buf, al.buf);
-            print.kind = { ext: 'png', mime: 'image/png' };
-        }
-        const preview = fromBase64(req.body.preview, MAX_PREVIEW, 'The preview');
+        const al = req.body.printAlpha ? fromBase64(req.body.printAlpha, 3 * 1024 * 1024, 'The print transparency') : null;
         if (print.kind.ext !== 'jpg' && print.kind.ext !== 'png') throw new Error('The print file must be a JPEG or PNG');
-        /* every print file is kept as a PNG: Clear Case with its real transparency, the others flattened on the case colour */
-        if (print.kind.ext === 'jpg') {
-            print.buf = await require('sharp')(print.buf).png({ compressionLevel: 6 }).toBuffer();
-            print.kind = { ext: 'png', mime: 'image/png' };
-        }
+        /* on a weak connection the page may have no picture of the case yet: a small copy of the print stands in,
+           so the shopper is never refused for it */
+        const hasPreview = String(req.body.preview || '').replace(/^data:[^,]*,/, '') !== '';
+        const preview = hasPreview ? fromBase64(req.body.preview, MAX_PREVIEW, 'The preview')
+            : { buf: await sharp(print.buf).resize({ width: 600 }).webp({ quality: 82 }).toBuffer(), kind: { ext: 'webp', mime: 'image/webp' } };
 
-        const sku = await newSku();
+        /* the number is fetched while the print is converted */
+        const [sku] = await Promise.all([newSku(), (async () => {
+            /* every print file is kept as a PNG: Clear Case with its real transparency (its JPEG arrives with the
+               transparency as a separate grey PNG; join them), the others flattened on the case colour */
+            if (al) print.buf = await require('./cc_render').joinAlpha(print.buf, al.buf);
+            else if (print.kind.ext === 'jpg') print.buf = await sharp(print.buf).png({ compressionLevel: 6 }).toBuffer();
+            print.kind = { ext: 'png', mime: 'image/png' };
+        })()]);
+        const t1 = Date.now();
         const fileTail = require('crypto').randomBytes(9).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 10) || String(Date.now());
         const model = clean(req.body.model, 60);
         const caseType = clean(req.body.caseType, 40);
 
-        /* Shopify Files (for the bag and the order) and the Dropbox copy go up together */
+        /* Shopify Files (for the bag and the order) and the Dropbox copy go up together.
+           The shopper waits for Shopify only; our own tools still get the Dropbox folder in the reply. */
+        const copy = toDropbox(sku, model, caseType, print.buf, preview, print.kind.ext).catch((e) => {
+            console.warn('[CUSTOM] dropbox', sku, e.message); return null;
+        });
+        const later = !isOwner(req) && finishLater(copy);
         const [printFile, previewFile, box] = await Promise.all([
             /* public CDN names get a random tail so a simple SKU (C1001, C1002…) can't be walked to someone's photo;
                the SKU itself stays simple everywhere else (order, Dropbox, NBE) */
             putFile(print.buf, sku + '_' + fileTail + '_PRINT.' + print.kind.ext, print.kind.mime),
             putFile(preview.buf, sku + '_' + fileTail + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
-            toDropbox(sku, model, caseType, print.buf, preview, print.kind.ext).catch((e) => {
-                console.warn('[CUSTOM] dropbox', sku, e.message); return null;
-            })
+            later ? null : copy
         ]);
 
         console.log('[CUSTOM] design', sku, model || '-', caseType || '-',
-            Math.round(print.buf.length / 1024) + 'KB print');
+            Math.round(print.buf.length / 1024) + 'KB print', (t1 - t0) + 'ms print and number,', (Date.now() - t1) + 'ms files',
+            (later ? '(Dropbox after)' : '') + (hasPreview ? '' : ' (picture made from the print)'));
 
         return {
             sku,
