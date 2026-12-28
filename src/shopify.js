@@ -519,7 +519,11 @@ const getOrdersByDateRange = async (startIso, endIso) => {
   return getUnfulfilledOrders(0, startDate, endDate, 'all');
 };
 
+// the store's address and today's key, for the parts of this server that talk to Shopify themselves
+const shopAccess = async () => ({ domain: getCleanDomain(), token: await getAccessToken() });
+
 module.exports = {
+  shopAccess,
   getUnfulfilledOrders,
   searchOrders,
   assignSkuToProduct,

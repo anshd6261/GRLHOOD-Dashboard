@@ -1329,6 +1329,9 @@ mountPipeline(app);
 // Custom GRL(r) Case: what the storefront designer talks to (/api/custom)
 require('./custom_case').mountCustomCase(app);
 
+// The review page's own small server (grlhood.in/pages/review)
+require('./reviews').mountReviews(app);
+
 // Meta catalogue feed for catalogue ads (Tough Case, iPhone 17 Pro + Duo mockups)
 require('./meta_feed').mountMetaFeed(app);
 
