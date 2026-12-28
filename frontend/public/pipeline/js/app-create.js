@@ -1198,7 +1198,7 @@
       { text: t + ' ' + colour + style + 'phone case for iPhone and Android', keep: true },
       { text: 'Tough double-armoured, slim snap, glossy glass or clear silicone, from ₹649' },
       { text: 'Raised camera lip, wireless-charging friendly, printed in India' },
-      { text: 'Pick your exact model. Buy 3, pay for 2 + a free GRL GripPad' }
+      { text: 'Pick your exact model. Buy 3, pay for 2' }
     ], 230, '. ') + '.';
   }
   /* the handle carries the words people search, with nothing repeated */
