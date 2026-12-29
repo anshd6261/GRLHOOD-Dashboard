@@ -321,6 +321,18 @@ Undo, newest first (`python3 kit.py <group> back`): `bag26` … `bag16`. Signup 
 - **Signup card** (`snippets/grl-email-card.liquid` + `assets/grl-email-card.js|css`, one line in `layout/theme.liquid`): home and collection pages, 8 s in, gives HEYGRL (5%, once per customer, works with Buy 3 pay for 2). `/?showcard=1` shows it at once.
 - **Review page** (`/pages/review`, section `grl-review`, not published yet): server = `src/grl-review.mjs` + `src/reviews.js`, mounted at `/api/public/grl-review/*`; it uses the Shopify and iThink settings the server already has and still needs `GRL_CODE_SECRET` (never change it) and `GRL_REVIEWS_ON=yes`. `GRL_MAIL_FROM`, `GRL_REVIEWS_SHOW` and `GRL_TELL_SHOPIFY` stay empty until the owner says so. Page tests with a pretend order: scratchpad `review2/t.cjs`.
 
+### Dec 29, morning (this section wins over the ones above)
+Undo, newest first (`python3 kit.py <group> back`): `pick2`, `soft1`, `rest`, `onep`, `heroff2`, `heroff`, `wall`, `has1`, `deck`, `nored`, `seoant`, `ecard`.
+- **Home hero is not a link** any more (owner); only its pill is. On the home page the logo goes to the top instead of loading the page again.
+- **Phone pickers** (product, collection bar, home, GRL Custom) share the side menu's list look and motion: `snippets/grl-pick-look.liquid`, rendered in `layout/theme.liquid`. No blur in them (it made them slow), no keyboard popping up on phones.
+- **Lag, the causes that were real**: `:has()` rules on body or high up (every small change restyled 2,800 elements), one drawing layer per photo in the club wall, live blur over whole panels. Never write `:has()` on `body` / `html` / `main`. The photo's load blur and the small glass pieces cost little; leave them.
+- Endless little motions rest while off screen (`snippets/grl-rest.liquid`).
+- **Cart cards** are keyed by case + phone (`_mk`), never by Shopify's line key: Shopify gives every line a new key when an offer applies.
+- **Signup card is on** (home and collections). The smart redirect was tried and removed (owner). The SEOAnt speed script is out of the theme.
+- **One-photo products** (Clear cases) show the whole phone on laptops (`.grl-1p` in `grl-media-gallery`).
+- **New products from AKAAL HQ** arrive as drafts called "Customer C…": scratchpad `new32/` (`look.py`, `finish.py plan.json <id>`, `check.py`). A design with `__4xx__Clear_Case` photos is a Clear case and has to be rebuilt as one (`clear.py`, `clearprod.py`): the tool gives it Tough / Glass / Snap and sends NBE a white-background print. Check every print for bare edges.
+- Test tools: `move/m.js` films every element frame by frame (jumps, flashes, slow frames); `sel/t.js` uses the pickers; `check/buy.js` buys up to the checkout.
+
 ### SEO (Dec 2026)
 - Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
 - Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.
