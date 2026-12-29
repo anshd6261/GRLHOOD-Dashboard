@@ -344,6 +344,18 @@ Undo, newest first (`python3 kit.py <group> back`): `quiz`, `ver`, `track`, `src
 - **Find Your Style data**: `fys/build.py` leaves out products that are not active; `fys/fill.py` cuts and uploads only what is missing, then puts both overlay files live.
 - **Waiting for the owner's yes, not live**: Case Designer desktop layout (`dsk/`), desktop layouts of Shop The Look and the reviews (`stl/`), the page with all reviews (`rvp/`: `sections/grl-reviews-all.liquid`, `snippets/grl-review-stars.liquid`, `templates/page.grl-reviews.json`; reads only approved `grl_review` entries).
 
+### Dec 29, midday (this section wins over the ones above)
+Undo, newest first (`python3 kit.py <group> back`): `slide2`, `slide`, `clubt`, `blur2`, `offer3`, `stuck2`, `stuck`, `dskl`, `logo2`.
+- **Adding to the cart opens the cart** (owner; reverses the old rule), from the product page, quick add and the free-case sheet, which closes itself first: `GC.addOpen()` in `sections/custom-grl-cart-drawer.liquid`.
+- **One motion for every panel** (side menu, cart, both searches, filters, phone pickers, free-case sheet): in `.78s cubic-bezier(.36,.04,.14,1)`, out `.6s cubic-bezier(.4,0,.2,1)`, always from the edge of the screen. Build a panel's list first and start the slide two frames later; heavy work waits until the slide is over. Work in the middle of a slide is what made panels jump in. Film with scratchpad `slide/f2.js`.
+- **Phone pickers**: title "Your phone", a small line drawing per phone (`grlPI(brand, name)` in `snippets/grl-pick-look.liquid`), pink "New" tag, brand row moves sideways only. The home picker is the same left panel, the side menu's own list has the same drawings and tags. `assets/grl-menu.js` is patched in place on live (`slide/patch.py`, `slide2/patch.py`), so a new build from `ver/build.py` must get those two patches again.
+- **Cart title** "Join the GRL® Club", the offer sentence under it. Offer bar: "GRL® Special: GET 3 PAY FOR 2".
+- **Photo and card motion**: blur 8px on load, 1.4px on a change, ease-out only, no waiting at full blur.
+- **Case Designer never hangs on a case type**: the device draws the design on every case by itself (`GRLCreator.x.still(key, art)`), the server only sharpens it; every loading screen ends after 9 s at the latest. `x.still` is only in the live `assets/grl-creator.js`, not in the scratchpad source. The saved draft format must never change while people are designing.
+- **Case Designer laptop layout** is live: tools on the left, their panel, the case in the middle, Layers on the right. Phones are unchanged.
+- **`/pages/reviews`** is live (section `grl-reviews-all`), hidden from Google (`seo.hidden`) and not linked until the first real review is approved; then set `seo.hidden` to 0 and add a footer link.
+- The 100% discount code is off. The review server and the publishing tool belong to AKAAL HQ.
+
 ### SEO (Dec 2026)
 - Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
 - Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.
