@@ -364,6 +364,15 @@ Undo, newest first (`python3 kit.py <group> back`): `mem4`, `swap3`, `ttl2`.
 - **Sold line** on product pages: "26 sold in 24h" and "COD available". "20,000+ happy customers" waits for the owner's word on the number (Shopify counted 6,740 customers that day).
 - Cart title is about 15% smaller than at midday.
 
+### Dec 29, night (this section wins over the ones above)
+Undo, newest first (`python3 kit.py <group> back`): `torch5`, `cprev`, `noic`, `redir`.
+- **No Instagram redirect** (owner, Dec 29: "undo the redirect smart thing you did anywhere"). Another chat put a second one live at 00:49 UTC (`snippets/grl-open-browser.liquid`, ad visitors only); its render line is out of `layout/theme.liquid`, the file is kept. It cost ad orders: about 2.0 per 100 ad visitors on Dec 27, 1.3 on Dec 29. Never add one again without the owner.
+- **How to read the numbers**: every order's `customAttributes` hold `user_agent` and the utm tags; "reached checkout" in Shopify is mostly bots (the real checkout is Shiprocket). Visits by browser come from ShopifyQL (`sessions ... session_device_browser`), its hours are UTC.
+- **Phone lists have no drawings** (owner): "iPhone" in grey, the model in black (`grlPN(name)` in `snippets/grl-pick-look.liquid`), the same in the side menu's list.
+- **Flashlight view**: its tiles never stand in the one-by-one line of the scroll reveal (`dense()` / `show()` in `snippets/grl-fast-cards.liquid`), photos are asked for at 400px (`torchPic` in `grl-cards-v2`), and the class `fsx-dense` is set before the first cards.
+- **Custom case in the cart**: the photo sent with a save is always a mockup (sharp, else the one the phone draws, else the server's), never the flat print; a save belongs to one case type and one phone (`SK()` in `sections/grl-custom-drop.liquid`), so the same design on another type is saved again.
+- **Website of Dec 26**: complete theme files as a zip (scratchpad `dec26/`, sent to the owner). It is not in the shop: 20 of 20 themes are used. It still promises a free GripPad (now 199) and loads Shopflo.
+
 ### SEO (Dec 2026)
 - Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
 - Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.
