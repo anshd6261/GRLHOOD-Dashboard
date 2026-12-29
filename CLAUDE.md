@@ -356,6 +356,14 @@ Undo, newest first (`python3 kit.py <group> back`): `slide2`, `slide`, `clubt`, 
 - **`/pages/reviews`** is live (section `grl-reviews-all`), hidden from Google (`seo.hidden`) and not linked until the first real review is approved; then set `seo.hidden` to 0 and add a footer link.
 - The 100% discount code is off. The review server and the publishing tool belong to AKAAL HQ.
 
+### Dec 29, afternoon (this section wins over the ones above)
+Undo, newest first (`python3 kit.py <group> back`): `mem4`, `swap3`, `ttl2`.
+- **Every switch of product cards** (tabs, phone, case type, filter, sort; collection pages, home rows, "New In / Trending / Related", "We think you'll love", the free-case sheet) is ONE movement, `GRL_SWANIM` in `snippets/grl-fast-cards.liquid`: the card on the screen rises and fades out, and the moment it is gone the next one rises and fades in. Never both at once (owner), never a long gap.
+- It is always the **real card** that moves, never a copy of it: copies sat a hair off and blinked on iPhones. The page changes the cards while they are invisible, and they come in only when their pictures are unpacked (`img.decode()`, 0.8 s at most). `GRLV2.peek()` fetches the next pictures while the old cards leave. While `window.__grlSwRunning` is on, `setCard` puts the new picture in at once: otherwise a slow line shows the old picture first and swaps it in plain sight.
+- **Judge every animation in Safari's engine and in Instagram first**, also on a slow line (owner: "your browser may show it nice, but mine doesn't"): scratchpad `swap3/w.js <safari|insta|laptop> new <prod|sim|wild|all|home> [500]` puts every frame on record, `swap3/rapid.js` + `rapid2.js` are the impatient shopper.
+- **Sold line** on product pages: "26 sold in 24h" and "COD available". "20,000+ happy customers" waits for the owner's word on the number (Shopify counted 6,740 customers that day).
+- Cart title is about 15% smaller than at midday.
+
 ### SEO (Dec 2026)
 - Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
 - Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.
