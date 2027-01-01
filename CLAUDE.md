@@ -422,6 +422,10 @@ Undo, newest first (`python3 kit.py <group> back`): `torch5`, `cprev`, `noic`, `
 - **Case Designer**: the original photo and the work canvas are released as soon as the small copy exists (group `photo1`).
 - **The shop was paused by Shopify on Jan 1, 2027, 6:30 to 13:15 IST** ("402 Unavailable Shop" in both Vercel logs; no visits, no orders). If orders suddenly stop, look for that text first, then at Shopify's billing page.
 
+- **Designer on a weak line** (Jan 1, 2027, group `rend1`): a failed `/api/custom/render` is asked for again after 1.5, 4, 9 and 20 s, then only when the design changes (before: every 1.5 s without end). Without our own light picture it keeps trying.
+- **Measuring weight**: Shopify sends animated WebP as GIF and other WebP as PNG or JPEG to iPhones on iOS 17 and older (Playwright's `iPhone 14` profile is iOS 16). Always test with an iOS 18 or newer user agent. No order in December came from iOS 17 or older.
+- **This branch's server** answers only the Case Designer, the pipeline (own key) and `/api/status`; `LOCAL_API=1` opens the rest for a local run.
+
 ### SEO (Dec 2026)
 - Collection pages: a collection whose SEO title contains "GRLHOOD" shows that title whole (`grl_cfull` in `snippets/meta-tags.liquid`); og:image and the CollectionPage JSON-LD `image` come from `grl-coll-img` (banner → collection image → first product), so banners show in Google. Every collection has a "… | GRLHOOD®" SEO title and a short description; Best Sellers is "Best Selling GRLHOOD® Cases".
 - Phone pages: `/collections/iphone-<model>-cases` for every iPhone the selector offers (11 to 18 Pro Max, Duo), rule TYPE = Mobile Accessories; metafield `custom.phone_model` makes `main-collection` preselect that phone (`grl_user_model`). `/collections` (`sections/grl-collections-index.liquid`) is faded sideways rows: collections, styles, shop by iPhone, shop by colour.

@@ -64,6 +64,16 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
+/* This branch is not the live server, and its test copies are public addresses. Everything that reads or changes
+   orders, shipping or money is closed here; the live server (main) has its own sign-in. Open: the Case Designer,
+   the pipeline (checks its own key) and the plain status. */
+app.use('/api', (req, res, next) => {
+    const p = (req.originalUrl || '').split('?')[0];
+    if (req.method === 'OPTIONS' || /^\/api\/(custom|pipeline)\//.test(p) || p === '/api/status') return next();
+    if (process.env.LOCAL_API === '1') return next();
+    res.status(403).json({ success: false, error: 'Closed. Please use Akaal HQ.' });
+});
+
 // Serve Static Frontend (Production)
 app.use(express.static(path.join(__dirname, '../frontend/dist')));
 
