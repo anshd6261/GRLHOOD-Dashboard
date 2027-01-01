@@ -18,7 +18,10 @@ const dropbox = require('./dropbox');
 const MAX_PRINT = 14 * 1024 * 1024;   /* a 2000x3478 JPEG is about 1-3 MB */
 const MAX_PREVIEW = 2 * 1024 * 1024;
 const WINDOW_MS = 10 * 60 * 1000;
-const PER_WINDOW = 25;                /* designs per address per 10 minutes */
+const PER_WINDOW = 200;               /* designs per address per 10 minutes: a mobile network puts many shoppers behind one address */
+
+/* where Shopify Files puts this store's files (the same start as every _grl_print so far) */
+const CDN = 'https://cdn.shopify.com/s/files/1/0742/5474/5788/files/';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -100,8 +103,28 @@ async function newSku() {
 
 const clean = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max || 80);
 
+/* a moment's trouble at Shopify is tried again here, before the shopper's page hears of it */
+async function again(fn, tries = 3) {
+    for (let n = 1; ; n++) {
+        try { return await fn(); }
+        catch (e) { if (n >= tries) { e.status = e.status || 503; throw e; } await sleep(400 * n); }
+    }
+}
+
 /* ------------------------------------------------------- Shopify Files put */
-async function putFile(buf, filename, mime) {
+/* opts.soon: answer as soon as Shopify holds the file. Its address is known by then (our names are never used twice),
+   and the check that it really came out runs after the reply. */
+async function putFile(buf, filename, mime, opts = {}) {
+    const id = await again(() => storeFile(buf, filename, mime));
+    if (opts.soon) {
+        const check = waitReady(id).catch((e) => { console.error('[CUSTOM] file', filename, e.message); return null; });
+        if (finishLater(check)) return { id, url: CDN + filename };
+        const f = await check; if (f) return f;
+    }
+    return waitReady(id);
+}
+
+async function storeFile(buf, filename, mime) {
     const staged = await graphqlRequest(
         `mutation($input:[StagedUploadInput!]!){ stagedUploadsCreate(input:$input){
             stagedTargets{ url resourceUrl parameters{ name value } } userErrors{ field message } } }`,
@@ -126,20 +149,22 @@ async function putFile(buf, filename, mime) {
         { files: [{ originalSource: target.resourceUrl, contentType: 'FILE', filename, alt: filename }] }
     );
     fail(made.fileCreate.userErrors, 'file create');
-    const id = made.fileCreate.files[0].id;
+    return made.fileCreate.files[0].id;
+}
 
-    /* Shopify processes the file after it is created, so wait for its URL */
+/* Shopify processes the file after it is created, so wait for its URL */
+async function waitReady(id) {
     const started = Date.now();
     for (;;) {
-        const q = await graphqlRequest(
+        const q = await again(() => graphqlRequest(
             `query($ids:[ID!]!){ nodes(ids:$ids){ id ... on GenericFile{ url fileStatus } ... on MediaImage{ fileStatus image{ url } } } }`,
             { ids: [id] }
-        );
+        ));
         const n = q.nodes[0] || {};
         const url = n.url || (n.image ? n.image.url : '');
         if (n.fileStatus === 'READY' && url) return { id, url };
         if (n.fileStatus === 'FAILED') throw new Error('Shopify could not process the file');
-        if (Date.now() - started > 60000) throw new Error('Shopify did not finish the file in time');
+        if (Date.now() - started > 40000) throw new Error('Shopify did not finish the file in time');
         await sleep(Date.now() - started < 6000 ? 300 : 1200);   /* most files are ready within a few seconds */
     }
 }
@@ -254,7 +279,7 @@ function mountCustomCase(app) {
         try { res.json(Object.assign({ ok: true }, await fn(req, res))); }
         catch (e) {
             console.error('[CUSTOM]', req.method, req.path, e.message);
-            res.status(400).json({ ok: false, error: String(e.message || e).slice(0, 300) });
+            res.status(e.status || 400).json({ ok: false, error: String(e.message || e).slice(0, 300) });
         }
     };
 
@@ -371,7 +396,27 @@ function mountCustomCase(app) {
 
     /* The shopper pressed Add to bag. Keep the two images and hand back the SKU
        the bag, the order and NBE will all use for this one case. */
-    r.post('/design', limit, async (req, res, next) => {
+    /* one design, one number: when an answer got lost on the way the page asks again with the same rid and gets the first result */
+    const made = new Map();
+    const once = async (req, res, next) => {
+        const rid = clean(req.body && req.body.rid, 40);
+        if (!/^[\w-]{12,40}$/.test(rid)) return next();
+        const was = made.get(rid);
+        if (was) { const a = await Promise.race([was.p, sleep(45000)]); if (a) return res.json(a); }
+        let ok; const e = { t: Date.now(), p: new Promise((y) => { ok = y; }) };
+        made.set(rid, e);
+        for (const [k, v] of made) if (Date.now() - v.t > 20 * 60 * 1000) made.delete(k);
+        const json = res.json.bind(res);
+        res.json = (b) => {
+            const good = res.statusCode < 400 && b && b.sku;
+            ok(good ? b : null);
+            if (!good && made.get(rid) === e) made.delete(rid);
+            return json(b);
+        };
+        next();
+    };
+
+    r.post('/design', once, limit, async (req, res, next) => {
         /* the page sends every token it holds (localStorage, cookie); the highest valid count wins */
         const toks = [].concat(req.body && req.body.dt || []).slice(0, 4);
         let dev = null;
@@ -416,7 +461,7 @@ function mountCustomCase(app) {
         const [printFile, previewFile, box] = await Promise.all([
             /* public CDN names get a random tail so a simple SKU (C1001, C1002…) can't be walked to someone's photo;
                the SKU itself stays simple everywhere else (order, Dropbox, NBE) */
-            putFile(print.buf, sku + '_' + fileTail + '_PRINT.' + print.kind.ext, print.kind.mime),
+            putFile(print.buf, sku + '_' + fileTail + '_PRINT.' + print.kind.ext, print.kind.mime, { soon: true }),
             putFile(preview.buf, sku + '_' + fileTail + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
             later ? null : copy
         ]);
