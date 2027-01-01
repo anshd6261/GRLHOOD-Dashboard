@@ -423,6 +423,7 @@ Undo, newest first (`python3 kit.py <group> back`): `torch5`, `cprev`, `noic`, `
 - **The shop was paused by Shopify on Jan 1, 2027, 6:30 to 13:15 IST** ("402 Unavailable Shop" in both Vercel logs; no visits, no orders). If orders suddenly stop, look for that text first, then at Shopify's billing page.
 
 - **Designer on a weak line** (Jan 1, 2027, group `rend1`): a failed `/api/custom/render` is asked for again after 1.5, 4, 9 and 20 s, then only when the design changes (before: every 1.5 s without end). Without our own light picture it keeps trying.
+- **GRL® Custom prices** (owner, Jan 1, 2027; wins over every older note): Tough ₹999, Glass ₹699, Snap ₹699, Clear ₹599. Crossed-out prices, the iPhone Duo twins (1499 / 1199 / 1199 / 999) and the hidden MagSafe are unchanged. Five guide articles name the custom prices; change them with the product. Undo: scratchpad `ccprice/set.py back` and `ccprice/art.py back`.
 - **Measuring weight**: Shopify sends animated WebP as GIF and other WebP as PNG or JPEG to iPhones on iOS 17 and older (Playwright's `iPhone 14` profile is iOS 16). Always test with an iOS 18 or newer user agent. No order in December came from iOS 17 or older.
 - **This branch's server** answers only the Case Designer, the pipeline (own key) and `/api/status`; `LOCAL_API=1` opens the rest for a local run.
 
