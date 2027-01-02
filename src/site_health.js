@@ -78,6 +78,22 @@ async function runChecks() {
             const last = ev[ev.length - 1];
             return { ok: ev.length < 5, warn: true, detail: ev.length + ' reported, latest ' + last.at.slice(11, 16) + ' UTC: ' + last.path + ' ' + (last.status ? 'HTTP ' + last.status : last.what) };
         }),
+        /* an order must never be without its print file */
+        timed('Orders with their design file', 'Case Designer', async () => {
+            const q = 'created_at:>' + new Date(Date.now() - 2 * 864e5).toISOString() + ' AND created_at:<' + new Date(Date.now() - 15 * 60e3).toISOString();
+            const r = await graphqlRequest(`query($q:String!){ orders(first:250, reverse:true, sortKey:CREATED_AT, query:$q){ nodes{ name cancelledAt lineItems(first:20){ nodes{ customAttributes{ key value } } } } } }`, { q });
+            const want = [];
+            for (const o of r.orders.nodes) for (const l of o.cancelledAt ? [] : o.lineItems.nodes) {
+                const at = Object.fromEntries(l.customAttributes.map((x) => [x.key, x.value]));
+                if (at._grl_sku) want.push([o.name + ' ' + at._grl_sku, at._grl_print || '']);
+            }
+            const gone = (await Promise.all(want.map(async ([name, url]) => {
+                if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) return name;
+                const a = await axios.head(url + (url.includes('?') ? '&' : '?') + 'hc=' + Date.now(), { timeout: 15000, validateStatus: () => true }).catch(() => null);
+                return a && (a.status === 404 || a.status === 410) ? name : '';
+            }))).filter(Boolean);
+            return gone.length ? { ok: false, detail: 'No print file: ' + gone.join(', ') } : { detail: want.length + ' orders in 2 days, all have it' };
+        }),
         timed('Refused calls (24 h)', 'Case Designer', async () => {
             const ev = (await require('./health_events').list()).filter((e) => e.kind === 'refused' && Date.now() - Date.parse(e.at) < 864e5);
             if (!ev.length) return { detail: 'None' };

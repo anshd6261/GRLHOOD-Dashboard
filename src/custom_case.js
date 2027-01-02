@@ -242,6 +242,114 @@ function isOwner(req) {
     return !!(k && want && k === want);
 }
 
+/* /0 AUTOMATIC/CUSTOM CASES/December 2026/2026-12-12/GRLC-1234 - iPhone 17 Pro - Double Armoured/ */
+async function toDropbox(sku, model, caseType, printBuf, preview, ext) {
+    ext = ext || 'jpg';
+    if (!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET)) return null;
+    const now = new Date(Date.now() + 330 * 60000); /* India time */
+    const month = now.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }) + ' ' + now.getUTCFullYear();
+    const day = now.toISOString().slice(0, 10);
+    const safe = (x) => String(x || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const name = [sku, safe(model), safe(caseType)].filter(Boolean).join(' - ');
+    const dir = '/0 AUTOMATIC/CUSTOM CASES/' + month + '/' + day + '/' + name;
+    const token = await dropbox.getAccessToken();
+    const info = [
+        'SKU: ' + sku, 'Phone: ' + (model || '-'), 'Case: ' + (caseType || '-'),
+        'Saved: ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' IST', '',
+        sku + '_PRINT.' + ext + ' is the file to print.' + (/clear/i.test(caseType || '') ? ' Clear Case: the transparent parts stay clear.' : '')
+    ].join('\n');
+    await Promise.all([
+        dropbox.uploadFile(token, dir + '/' + sku + '_PRINT.' + ext, printBuf),
+        dropbox.uploadFile(token, dir + '/' + sku + '_PREVIEW.' + preview.kind.ext, preview.buf),
+        dropbox.uploadFile(token, dir + '/' + sku + ' details.txt', Buffer.from(info, 'utf-8'))
+    ]);
+    return dir;
+}
+
+/* where the two files of a number will lie, known before they exist */
+const nameOf = (sku, tail, what, ext) => sku + '_' + tail + '_' + what + '.' + ext;
+const addresses = (sku, tail) => ({ print: CDN + nameOf(sku, tail, 'PRINT', 'png'), preview: CDN + nameOf(sku, tail, 'PREVIEW', 'webp') });
+
+/* the pictures a page sent, checked */
+async function readDesign(b) {
+    const sharp = require('sharp');
+    const print = fromBase64(b.print, MAX_PRINT, 'The print file');
+    const al = b.printAlpha ? fromBase64(b.printAlpha, 3 * 1024 * 1024, 'The print transparency') : null;
+    if (print.kind.ext !== 'jpg' && print.kind.ext !== 'png') throw new Error('The print file must be a JPEG or PNG');
+    /* on a weak connection the page may have no picture of the case yet: a small copy of the print stands in,
+       so the shopper is never refused for it */
+    const hasPreview = String(b.preview || '').replace(/^data:[^,]*,/, '') !== '';
+    const preview = hasPreview ? fromBase64(b.preview, MAX_PREVIEW, 'The preview')
+        : { buf: await sharp(print.buf).resize({ width: 600 }).webp({ quality: 82 }).toBuffer(), kind: { ext: 'webp', mime: 'image/webp' } };
+    return { print, al, preview, hasPreview };
+}
+
+/* files by their exact name, when Shopify has them ready */
+async function ready(name) {
+    const q = await again(() => graphqlRequest(`query($q:String!){ files(first:10, query:$q){ nodes{ id fileStatus ... on GenericFile{ url } ... on MediaImage{ image{ url } } } } }`, { q: 'filename:' + name.replace(/\.[a-z]+$/, '') }));
+    for (const n of q.files.nodes) { const url = n.url || (n.image && n.image.url) || ''; if (n.fileStatus === 'READY' && url.split('?')[0].endsWith('/' + name)) return { id: n.id, url }; }
+    return null;
+}
+async function stored(t) {
+    const [p, v] = await Promise.all([ready(nameOf(t.s, t.f, 'PRINT', 'png')), ready(nameOf(t.s, t.f, 'PREVIEW', 'webp'))]);
+    return p && v ? { sku: t.s, print: p.url, printId: p.id, preview: v.url, previewId: v.id, dropbox: null } : null;
+}
+/* a file whose address is already in someone's bag: it must come out under exactly that address */
+async function putExact(buf, filename, mime) {
+    const f = await putFile(buf, filename, mime);
+    if (f.url.split('?')[0].endsWith('/' + filename)) return f;
+    /* Shopify renames a second file of the same name: an earlier try got through after all. Is it there and ready? */
+    const was = await ready(filename);
+    if (was) return was;
+    throw new Error('Shopify gave ' + filename + ' another name');
+}
+
+/* o.t: the number and tail it already has ({ s, f }); without it a new number is made */
+async function saveDesign(b, o) {
+    const t0 = Date.now();
+    const sharp = require('sharp');
+    const { print, al, preview, hasPreview } = await readDesign(b);
+
+    /* the number is fetched while the print is converted */
+    const [sku] = await Promise.all([o.t ? o.t.s : newSku(), (async () => {
+        /* every print file is kept as a PNG: Clear Case with its real transparency (its JPEG arrives with the
+           transparency as a separate grey PNG; join them), the others flattened on the case colour */
+        if (al) print.buf = await require('./cc_render').joinAlpha(print.buf, al.buf);
+        else if (print.kind.ext === 'jpg') print.buf = await sharp(print.buf).png({ compressionLevel: 6 }).toBuffer();
+        print.kind = { ext: 'png', mime: 'image/png' };
+        if (o.t && preview.kind.ext !== 'webp') { preview.buf = await sharp(preview.buf).webp({ quality: 88 }).toBuffer(); preview.kind = { ext: 'webp', mime: 'image/webp' }; }
+    })()]);
+    const t1 = Date.now();
+    /* public CDN names get a random tail so a simple SKU (C1001, C1002…) can't be walked to someone's photo;
+       the SKU itself stays simple everywhere else (order, Dropbox, NBE) */
+    const fileTail = o.t ? o.t.f : require('crypto').randomBytes(9).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 10) || String(Date.now());
+    const model = clean(b.model, 60);
+    const caseType = clean(b.caseType, 40);
+
+    /* Shopify Files (for the bag and the order) and the Dropbox copy go up together.
+       The shopper waits for Shopify only; our own tools still get the Dropbox folder in the reply. */
+    const copy = toDropbox(sku, model, caseType, print.buf, preview, print.kind.ext).catch((e) => {
+        console.warn('[CUSTOM] dropbox', sku, e.message); return null;
+    });
+    const later = !o.owner && finishLater(copy);
+    const printName = nameOf(sku, fileTail, 'PRINT', print.kind.ext), previewName = nameOf(sku, fileTail, 'PREVIEW', preview.kind.ext);
+    const [printFile, previewFile, box] = await Promise.all([
+        o.t ? putExact(print.buf, printName, print.kind.mime) : putFile(print.buf, printName, print.kind.mime, { soon: true }),
+        o.t ? putExact(preview.buf, previewName, preview.kind.mime) : putFile(preview.buf, previewName, preview.kind.mime),
+        later ? null : copy
+    ]);
+
+    console.log('[CUSTOM] design', sku, model || '-', caseType || '-',
+        Math.round(print.buf.length / 1024) + 'KB print', (t1 - t0) + 'ms print and number,', (Date.now() - t1) + 'ms files',
+        (later ? '(Dropbox after)' : '') + (hasPreview ? '' : ' (picture made from the print)') + (o.t ? ' (number given before)' : ''));
+
+    return {
+        sku,
+        print: printFile.url, printId: printFile.id,
+        preview: previewFile.url, previewId: previewFile.id,
+        dropbox: box || null
+    };
+}
 /* ------------------------------------------------------------------ mount */
 function mountCustomCase(app) {
     const r = express.Router();
@@ -295,30 +403,6 @@ function mountCustomCase(app) {
         if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < WINDOW_MS)) hits.delete(k);
         next();
     };
-
-    /* /0 AUTOMATIC/CUSTOM CASES/December 2026/2026-12-12/GRLC-1234 - iPhone 17 Pro - Double Armoured/ */
-    async function toDropbox(sku, model, caseType, printBuf, preview, ext) {
-        ext = ext || 'jpg';
-        if (!(process.env.DROPBOX_REFRESH_TOKEN && process.env.DROPBOX_APP_KEY && process.env.DROPBOX_APP_SECRET)) return null;
-        const now = new Date(Date.now() + 330 * 60000); /* India time */
-        const month = now.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }) + ' ' + now.getUTCFullYear();
-        const day = now.toISOString().slice(0, 10);
-        const safe = (x) => String(x || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
-        const name = [sku, safe(model), safe(caseType)].filter(Boolean).join(' - ');
-        const dir = '/0 AUTOMATIC/CUSTOM CASES/' + month + '/' + day + '/' + name;
-        const token = await dropbox.getAccessToken();
-        const info = [
-            'SKU: ' + sku, 'Phone: ' + (model || '-'), 'Case: ' + (caseType || '-'),
-            'Saved: ' + now.toISOString().replace('T', ' ').slice(0, 16) + ' IST', '',
-            sku + '_PRINT.' + ext + ' is the file to print.' + (/clear/i.test(caseType || '') ? ' Clear Case: the transparent parts stay clear.' : '')
-        ].join('\n');
-        await Promise.all([
-            dropbox.uploadFile(token, dir + '/' + sku + '_PRINT.' + ext, printBuf),
-            dropbox.uploadFile(token, dir + '/' + sku + '_PREVIEW.' + preview.kind.ext, preview.buf),
-            dropbox.uploadFile(token, dir + '/' + sku + ' details.txt', Buffer.from(info, 'utf-8'))
-        ]);
-        return dir;
-    }
 
     /* the live preview, drawn here so the mockup files never reach the browser */
     const ccRender = require('./cc_render');
@@ -416,69 +500,62 @@ function mountCustomCase(app) {
         next();
     };
 
-    r.post('/design', once, limit, async (req, res, next) => {
-        /* the page sends every token it holds (localStorage, cookie); the highest valid count wins */
-        const toks = [].concat(req.body && req.body.dt || []).slice(0, 4);
+    /* the page sends every token it holds (localStorage, cookie); the highest valid count wins */
+    function deviceOf(dt) {
         let dev = null;
-        for (const t of toks) { const d = readDevice(t); if (d.n > 0 && (!dev || d.n > dev.n)) dev = d; }
-        dev = dev || readDevice('');
-        req.grlDevice = dev;
+        for (const t of [].concat(dt || []).slice(0, 4)) { const d = readDevice(t); if (d.n > 0 && (!dev || d.n > dev.n)) dev = d; }
+        return dev || readDevice('');
+    }
+
+    /* A number and the addresses of its two files, before the files exist: the case goes into the bag at once and the design follows behind her back (theme: assets/grl-up.js) */
+    const counts = new Map();
+    const limitOf = (max) => (req, res, next) => {
+        const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unknown', k = max + '|' + ip, now = Date.now();
+        let c = counts.get(k); if (!c || now - c.t > WINDOW_MS) counts.set(k, c = { t: now, n: 0 });
+        if (++c.n > max) return res.status(429).json({ ok: false, error: 'Too many requests from here just now.' });
+        if (counts.size > 9000) for (const [x, v] of counts) if (now - v.t > WINDOW_MS) counts.delete(x);
+        next();
+    };
+    const crypto = require('crypto');
+    const makeTok = (t) => { const p = Buffer.from(JSON.stringify(t)).toString('base64url'); return p + '.' + devSig('res|' + p); };
+    const readTok = (v) => {
+        const [p, sig] = String(v || '').split('.'), want = devSig('res|' + p);
+        if (sig && sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) {
+            try { const t = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')); if (/^[A-Z0-9]{2,12}$/.test(t.s) && /^[A-Za-z0-9]{10}$/.test(t.f)) return t; } catch (e) { /* not ours */ }
+        }
+        return null;
+    };
+    /* text/plain: the browser asks no permission first, one round trip less */
+    r.post('/reserve', limitOf(200), express.text({ type: () => true, limit: '20kb' }), h(async (req) => {
+        let b = req.body; if (typeof b === 'string') try { b = JSON.parse(b); } catch (e) { b = {}; }
+        const dev = deviceOf(b && b.dt);
+        if (!isOwner(req) && dev.n >= DEVICE_LIMIT) return { ok: false, limit: true };
+        const s = await newSku(), f = (crypto.randomBytes(15).toString('base64').replace(/[^A-Za-z0-9]/g, '') + 'grlhood000').slice(0, 10);
+        return Object.assign({ sku: s, tok: makeTok({ s, f }), left: Math.max(0, DEVICE_LIMIT - dev.n - 1), dt: deviceToken({ d: dev.d, n: dev.n + (isOwner(req) ? 0 : 1) }) }, addresses(s, f));
+    }));
+
+    r.post('/design', once, limit, async (req, res, next) => {
+        const dev = req.grlDevice = deviceOf(req.body && req.body.dt);
+        if (req.query.tok) {   /* counted when it got its number */
+            if (!(req.grlTok = readTok(req.query.tok))) return res.status(422).json({ ok: false, error: 'This design number is not ours' });
+            return next();
+        }
         if (!isOwner(req) && dev.n >= DEVICE_LIMIT) {
             return res.status(429).json({ ok: false, limit: true, error: 'You have made ' + DEVICE_LIMIT + ' designs on this device. Message us on WhatsApp to make more.' });
         }
         next();
     }, h(async (req) => {
-        const t0 = Date.now();
-        const sharp = require('sharp');
-        const print = fromBase64(req.body.print, MAX_PRINT, 'The print file');
-        const al = req.body.printAlpha ? fromBase64(req.body.printAlpha, 3 * 1024 * 1024, 'The print transparency') : null;
-        if (print.kind.ext !== 'jpg' && print.kind.ext !== 'png') throw new Error('The print file must be a JPEG or PNG');
-        /* on a weak connection the page may have no picture of the case yet: a small copy of the print stands in,
-           so the shopper is never refused for it */
-        const hasPreview = String(req.body.preview || '').replace(/^data:[^,]*,/, '') !== '';
-        const preview = hasPreview ? fromBase64(req.body.preview, MAX_PREVIEW, 'The preview')
-            : { buf: await sharp(print.buf).resize({ width: 600 }).webp({ quality: 82 }).toBuffer(), kind: { ext: 'webp', mime: 'image/webp' } };
-
-        /* the number is fetched while the print is converted */
-        const [sku] = await Promise.all([newSku(), (async () => {
-            /* every print file is kept as a PNG: Clear Case with its real transparency (its JPEG arrives with the
-               transparency as a separate grey PNG; join them), the others flattened on the case colour */
-            if (al) print.buf = await require('./cc_render').joinAlpha(print.buf, al.buf);
-            else if (print.kind.ext === 'jpg') print.buf = await sharp(print.buf).png({ compressionLevel: 6 }).toBuffer();
-            print.kind = { ext: 'png', mime: 'image/png' };
-        })()]);
-        const t1 = Date.now();
-        const fileTail = require('crypto').randomBytes(9).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 10) || String(Date.now());
-        const model = clean(req.body.model, 60);
-        const caseType = clean(req.body.caseType, 40);
-
-        /* Shopify Files (for the bag and the order) and the Dropbox copy go up together.
-           The shopper waits for Shopify only; our own tools still get the Dropbox folder in the reply. */
-        const copy = toDropbox(sku, model, caseType, print.buf, preview, print.kind.ext).catch((e) => {
-            console.warn('[CUSTOM] dropbox', sku, e.message); return null;
-        });
-        const later = !isOwner(req) && finishLater(copy);
-        const [printFile, previewFile, box] = await Promise.all([
-            /* public CDN names get a random tail so a simple SKU (C1001, C1002…) can't be walked to someone's photo;
-               the SKU itself stays simple everywhere else (order, Dropbox, NBE) */
-            putFile(print.buf, sku + '_' + fileTail + '_PRINT.' + print.kind.ext, print.kind.mime, { soon: true }),
-            putFile(preview.buf, sku + '_' + fileTail + '_PREVIEW.' + preview.kind.ext, preview.kind.mime),
-            later ? null : copy
-        ]);
-
-        console.log('[CUSTOM] design', sku, model || '-', caseType || '-',
-            Math.round(print.buf.length / 1024) + 'KB print', (t1 - t0) + 'ms print and number,', (Date.now() - t1) + 'ms files',
-            (later ? '(Dropbox after)' : '') + (hasPreview ? '' : ' (picture made from the print)'));
-
-        return {
-            sku,
-            print: printFile.url, printId: printFile.id,
-            preview: previewFile.url, previewId: previewFile.id,
-            dropbox: box || null,
+        const owner = isOwner(req);
+        const t = req.grlTok || null;
+        /* sent twice because the first answer got lost on the way */
+        if (t) { const was = await stored(t); if (was) return was; }
+        const r = await saveDesign(req.body, { owner, t });
+        if (t) return r;
+        return Object.assign(r, {
             /* the device's new count, signed; the page keeps it */
-            dt: deviceToken({ d: req.grlDevice.d, n: req.grlDevice.n + (isOwner(req) ? 0 : 1) }),
+            dt: deviceToken({ d: req.grlDevice.d, n: req.grlDevice.n + (owner ? 0 : 1) }),
             left: Math.max(0, DEVICE_LIMIT - req.grlDevice.n - 1)
-        };
+        });
     }));
 
     /* Send one custom design's print file to NBE under its SKU. Called by the
